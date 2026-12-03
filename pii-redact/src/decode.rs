@@ -6,7 +6,7 @@ use regex::Regex;
 use serde::Serialize;
 use tokenizers::Tokenizer;
 
-use crate::model::ModernBertPiiModel;
+use crate::model::{DecoderConfig, ModernBertPiiModel};
 
 pub const CORE_PII_ENTITIES: &[&str] = &[
     // Names
@@ -57,9 +57,33 @@ pub fn default_core_pii_set() -> HashSet<String> {
     CORE_PII_ENTITIES.iter().map(|s| s.to_string()).collect()
 }
 
+/// Pretokenizer shared with `wsp/eval_pii.py` (`WORD_PUNCT_RE`).
+///
+/// It is spelled out in Unicode general categories instead of `\w` / `\s`, because those
+/// shorthands mean different things in Rust's `regex` and Python's `re`:
+/// - a word is a letter, number or underscore, followed by any run of letters, numbers,
+///   underscores or combining marks (so a decomposed accent stays inside its word);
+/// - any other non-whitespace character is a unit on its own;
+/// - whitespace is Unicode White_Space plus U+001C..U+001F, as in Python's `str.isspace`.
 fn word_punct_regex() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"\w+|[^\w\s]").expect("valid regex"))
+    RE.get_or_init(|| {
+        Regex::new(r"[\p{L}\p{N}_][\p{L}\p{N}\p{M}_]*|[^\p{L}\p{N}_\s\x{1c}-\x{1f}]")
+            .expect("valid regex")
+    })
+}
+
+/// Split `text` into `(byte_start, byte_end, unit)` pretokens.
+pub fn pretokenize(text: &str) -> Vec<(usize, usize, &str)> {
+    word_punct_regex()
+        .find_iter(text)
+        .map(|m| (m.start(), m.end(), m.as_str()))
+        .collect()
+}
+
+/// Whitespace as Python's `str.isspace` defines it (the harness uses it to merge spans).
+fn is_space(c: char) -> bool {
+    c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c)
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -82,43 +106,167 @@ fn byte_to_char_map(text: &str) -> Vec<usize> {
     let mut c_idx = 0usize;
     for (b_idx, ch) in text.char_indices() {
         let end = b_idx + ch.len_utf8();
-        for b in b_idx..end {
-            map[b] = c_idx;
-        }
+        map[b_idx..end].fill(c_idx);
         c_idx += 1;
     }
     map[text.len()] = c_idx;
     map
 }
 
-fn softmax_argmax(logits: &[f32]) -> (usize, f32) {
-    let mut max_v = f32::NEG_INFINITY;
-    let mut max_i = 0usize;
-    for (i, &v) in logits.iter().enumerate() {
-        if v > max_v {
-            max_v = v;
-            max_i = i;
+fn argmax(v: &[f32]) -> usize {
+    let mut best = 0usize;
+    for (i, &x) in v.iter().enumerate() {
+        if x > v[best] {
+            best = i;
         }
     }
-    let mut sum_exp = 0.0f32;
-    for &v in logits {
-        sum_exp += (v - max_v).exp();
+    best
+}
+
+/// Softmax probability of label `idx`.
+fn softmax_prob(logits: &[f32], idx: usize) -> f32 {
+    let max_v = logits[argmax(logits)];
+    let sum_exp: f32 = logits.iter().map(|&v| (v - max_v).exp()).sum();
+    (logits[idx] - max_v).exp() / sum_exp
+}
+
+/// Score added when label `cur` follows label `prev` on the next word with no character in
+/// between, as a flat `[prev * n + cur]` table; `None` when the rule is off.
+///
+/// The table is written by hand, not trained. Pieces of one whitespace-free string
+/// (`987-65-4321`, `john.smith@example.com`) rarely belong to two entity types, and an entity
+/// rarely stops part-way through one, so staying in an entity type earns
+/// `glued_same_type_bonus` and switching type costs `glued_type_switch_penalty`. Moving to or
+/// from `O` scores 0, and so does every transition across whitespace.
+/// Mirrors `glued_transition_scores` in `wsp/eval_pii.py`.
+fn glued_transitions(labels: &[String], cfg: &DecoderConfig) -> Option<Vec<f32>> {
+    if cfg.glued_same_type_bonus == 0.0 && cfg.glued_type_switch_penalty == 0.0 {
+        return None;
     }
-    (max_i, 1.0 / sum_exp)
+    let types: Vec<Option<&str>> = labels
+        .iter()
+        .map(|l| l.split_once('-').map(|(_, ent)| ent))
+        .collect();
+    let n = labels.len();
+    let mut trans = vec![0.0f32; n * n];
+    for (prev, t_prev) in types.iter().enumerate() {
+        for (cur, t_cur) in types.iter().enumerate() {
+            if let (Some(a), Some(b)) = (t_prev, t_cur) {
+                trans[prev * n + cur] = if a == b {
+                    cfg.glued_same_type_bonus
+                } else {
+                    -cfg.glued_type_switch_penalty
+                };
+            }
+        }
+    }
+    Some(trans)
+}
+
+/// Viterbi: the label sequence maximising the words' logits plus `trans` between neighbours.
+fn best_path(emissions: &[&[f32]], trans: &[f32]) -> Vec<usize> {
+    let n = emissions[0].len();
+    let mut score = emissions[0].to_vec();
+    let mut back: Vec<Vec<usize>> = Vec::with_capacity(emissions.len() - 1);
+    for e in &emissions[1..] {
+        let mut next = vec![f32::NEG_INFINITY; n];
+        let mut arg = vec![0usize; n];
+        for (prev, row) in trans.chunks_exact(n).enumerate() {
+            for cur in 0..n {
+                let s = score[prev] + row[cur];
+                if s > next[cur] {
+                    next[cur] = s;
+                    arg[cur] = prev;
+                }
+            }
+        }
+        for cur in 0..n {
+            next[cur] += e[cur];
+        }
+        score = next;
+        back.push(arg);
+    }
+    let mut last = argmax(&score);
+    let mut path = vec![last];
+    for arg in back.iter().rev() {
+        last = arg[last];
+        path.push(last);
+    }
+    path.reverse();
+    path
+}
+
+/// Words of context a chunk keeps on each side of the words it labels.
+const CHUNK_MARGIN_WORDS: usize = 16;
+
+/// One window of a long input: run `words[start..end]`, keep the logits of `words[keep_from..keep_to]`.
+#[derive(Debug, PartialEq)]
+struct Chunk {
+    start: usize,
+    end: usize,
+    keep_from: usize,
+    keep_to: usize,
+}
+
+/// Split a long input into windows of at most `budget` tokens, given each word's token count.
+///
+/// The kept ranges tile the input: every word is labelled by exactly one chunk, whatever
+/// lengths the chunks end up with, so no word can fall between two chunks. Each chunk
+/// re-reads up to `margin` already-labelled words as left context, then takes as many new
+/// words as fit and leaves its last `margin` words to the next chunk, which sees them with
+/// context on both sides. A word that is longer than the window on its own gets a chunk to
+/// itself (the caller truncates it).
+fn plan_chunks(tok_count: &[usize], budget: usize, margin: usize) -> Vec<Chunk> {
+    let n = tok_count.len();
+    let mut chunks = Vec::new();
+    let mut covered = 0usize; // words [0, covered) are labelled
+    while covered < n {
+        let mut used = tok_count[covered];
+        let mut start = covered;
+        while start > covered.saturating_sub(margin) && used + tok_count[start - 1] <= budget {
+            start -= 1;
+            used += tok_count[start];
+        }
+        let mut end = covered + 1;
+        while end < n && used + tok_count[end] <= budget {
+            used += tok_count[end];
+            end += 1;
+        }
+        // Hold back the last `margin` words only if the next chunk, which starts `margin`
+        // words before them, can reach past `end` and so give them more right context.
+        let next_start = end.saturating_sub(2 * margin).max(covered + 1);
+        let next_reaches_further =
+            end < n && tok_count[next_start.min(end)..=end].iter().sum::<usize>() <= budget;
+        let keep_to = if next_reaches_further {
+            end.saturating_sub(margin).max(covered + 1)
+        } else {
+            end
+        };
+        chunks.push(Chunk { start, end, keep_from: covered, keep_to });
+        covered = keep_to;
+    }
+    chunks
 }
 
 pub struct PiiDetector {
     pub model: ModernBertPiiModel,
     pub tokenizer: Tokenizer,
     pub max_length: usize,
+    glued_transitions: Option<Vec<f32>>,
 }
 
 impl PiiDetector {
     pub fn new(model: ModernBertPiiModel, tokenizer: Tokenizer, max_length: usize) -> Self {
+        let glued_transitions = model
+            .cfg
+            .decoder
+            .as_ref()
+            .and_then(|d| glued_transitions(&model.labels, d));
         Self {
             model,
             tokenizer,
             max_length,
+            glued_transitions,
         }
     }
 
@@ -128,20 +276,15 @@ impl PiiDetector {
         allowed_entities: Option<&HashSet<String>>,
         confidence_threshold: Option<f32>,
     ) -> Result<Vec<DetectedSpan>> {
-        let re = word_punct_regex();
-        let matches: Vec<(usize, usize, &str)> = re
-            .find_iter(text)
-            .map(|m| (m.start(), m.end(), m.as_str()))
-            .collect();
+        let matches = pretokenize(text);
         if matches.is_empty() {
             return Ok(Vec::new());
         }
 
         let num_labels = self.model.cfg.num_labels();
-        let max_words_budget = self.max_length.saturating_sub(2);
 
-        // Encode entire word list; if token length <= max_length, run single fast pass.
-        // For very long documents (> max_length tokens), chunk cleanly on word boundaries with overlap.
+        // Encode the whole word list. If it fits in one window, run a single pass; otherwise
+        // split it into overlapping word-aligned chunks.
         let words: Vec<&str> = matches.iter().map(|m| m.2).collect();
         let full_enc = self
             .tokenizer
@@ -162,57 +305,44 @@ impl PiiDetector {
                 &mut word_logits,
             );
         } else {
-            // Sliding word-window chunking with overlap (64 words) for arbitrarily long texts
-            let stride_words = (max_words_budget / 2).max(64);
-            let mut w_start = 0usize;
-            while w_start < matches.len() {
-                // Grow chunk end until tokenized length approaches max_length
-                let mut w_end = (w_start + stride_words * 2).min(matches.len());
-                let enc = loop {
-                    let e = self
-                        .tokenizer
-                        .encode(&words[w_start..w_end], true)
-                        .map_err(|e| anyhow::anyhow!("Tokenization failed: {e}"))?;
-                    if e.len() <= self.max_length || w_end <= w_start + 1 {
-                        break e;
-                    }
-                    // Shrink proportionally
-                    let excess_ratio = self.max_length as f64 / e.len() as f64;
-                    let next_len = (((w_end - w_start) as f64 * excess_ratio * 0.92) as usize).max(1);
-                    w_end = (w_start + next_len).min(w_end - 1);
-                };
-
-                let ids = if enc.len() > self.max_length {
+            // Words are tokenized independently of their neighbours, so the full encoding
+            // gives each word's token count and the chunks can be planned without trial runs.
+            let mut tok_count = vec![0usize; matches.len()];
+            for w in full_enc.get_word_ids().iter().flatten() {
+                tok_count[*w as usize] += 1;
+            }
+            let budget = self.max_length.saturating_sub(2).max(1); // room for [CLS] and [SEP]
+            for chunk in plan_chunks(&tok_count, budget, CHUNK_MARGIN_WORDS) {
+                let enc = self
+                    .tokenizer
+                    .encode(&words[chunk.start..chunk.end], true)
+                    .map_err(|e| anyhow::anyhow!("Tokenization failed: {e}"))?;
+                let ids = if enc.len() <= self.max_length {
+                    enc.get_ids().to_vec()
+                } else if chunk.end - chunk.start == 1 {
+                    // A single word longer than the window: score it on its first pieces.
                     let mut truncated = enc.get_ids()[..self.max_length - 1].to_vec();
                     truncated.push(self.model.cfg.sep_token_id);
                     truncated
                 } else {
-                    enc.get_ids().to_vec()
+                    // Truncating here would leave words unscored and return them unredacted.
+                    anyhow::bail!(
+                        "chunk of {} words encoded to {} tokens, over the {}-token window",
+                        chunk.end - chunk.start,
+                        enc.len(),
+                        self.max_length
+                    );
                 };
-                let wids = &enc.get_word_ids()[..ids.len().min(enc.len())];
                 let logits = self.model.forward_logits(&ids)?;
-
-                // Keep central non-overlapping region for highest context quality
-                let keep_from = if w_start == 0 { 0 } else { (w_end - w_start).min(32) / 2 };
-                let keep_to = if w_end == matches.len() {
-                    w_end - w_start
-                } else {
-                    (w_end - w_start).saturating_sub((w_end - w_start).min(32) / 2)
-                };
                 Self::accumulate_word_logits(
-                    wids,
+                    &enc.get_word_ids()[..ids.len()],
                     &logits,
                     num_labels,
-                    w_start,
-                    keep_from,
-                    keep_to.max(keep_from + 1),
+                    chunk.start,
+                    chunk.keep_from - chunk.start,
+                    chunk.keep_to - chunk.start,
                     &mut word_logits,
                 );
-                if w_end >= matches.len() {
-                    break;
-                }
-                let advance = ((w_end - w_start).saturating_sub(32)).max(1);
-                w_start += advance;
             }
         }
 
@@ -262,6 +392,35 @@ impl PiiDetector {
         let o_id = self.model.o_label_id;
         let b2c = byte_to_char_map(text);
 
+        // Step 0: one label per word. Each word takes its highest-scoring label; words that
+        // touch with no character in between are labelled together, by the best path through
+        // the run, when the package carries a decoding rule.
+        let mut pids: Vec<Option<usize>> = word_logits
+            .iter()
+            .map(|l| l.as_deref().map(argmax))
+            .collect();
+        if let Some(trans) = &self.glued_transitions {
+            let mut i = 0usize;
+            while i < matches.len() {
+                let mut j = i;
+                if word_logits[i].is_some() {
+                    while j + 1 < matches.len()
+                        && word_logits[j + 1].is_some()
+                        && matches[j + 1].0 == matches[j].1
+                    {
+                        j += 1;
+                    }
+                }
+                if j > i {
+                    let run: Vec<&[f32]> = word_logits[i..=j].iter().flatten().map(Vec::as_slice).collect();
+                    for (slot, pid) in pids[i..=j].iter_mut().zip(best_path(&run, trans)) {
+                        *slot = Some(pid);
+                    }
+                }
+                i = j + 1;
+            }
+        }
+
         // Step 1: word-level BIO decode
         let mut raw_spans: Vec<(usize, usize, String, f32)> = Vec::new();
         let mut cur_s: Option<usize> = None;
@@ -292,11 +451,11 @@ impl PiiDetector {
         };
 
         for (wi, &(ws, we, _)) in matches.iter().enumerate() {
-            let Some(ref logits) = word_logits[wi] else {
+            let (Some(logits), Some(mut pid)) = (word_logits[wi].as_deref(), pids[wi]) else {
                 flush(&mut raw_spans, &mut cur_s, &mut cur_e, &mut cur_ent, &mut cur_scores);
                 continue;
             };
-            let (mut pid, sc) = softmax_argmax(logits);
+            let sc = softmax_prob(logits, pid);
             if let Some(th) = confidence_threshold {
                 if pid != o_id && sc < th {
                     pid = o_id;
@@ -339,9 +498,16 @@ impl PiiDetector {
         let mut merged: Vec<(usize, usize, String, f32)> = Vec::with_capacity(raw_spans.len());
         for sp in raw_spans {
             if let Some(prev) = merged.last_mut() {
-                if sp.2 == prev.2 && sp.0 <= prev.1 + 1 {
-                    let gap = &text[prev.1..sp.0];
-                    if gap.is_empty() || gap.chars().all(|c| c.is_whitespace()) {
+                if sp.2 == prev.2 && sp.0 >= prev.1 {
+                    // Counted in characters, not bytes, to match the Python harness: a
+                    // no-break space between two name parts is one character, two bytes.
+                    let mut gap = text[prev.1..sp.0].chars();
+                    let mergeable = match (gap.next(), gap.next()) {
+                        (None, _) => true,
+                        (Some(c), None) => is_space(c),
+                        _ => false,
+                    };
+                    if mergeable {
                         prev.1 = prev.1.max(sp.1);
                         prev.3 = prev.3.max(sp.3);
                         continue;
@@ -363,5 +529,115 @@ impl PiiDetector {
                 score,
             })
             .collect())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn labels() -> Vec<String> {
+        ["O", "B-ssn", "I-ssn", "B-phone_number"].iter().map(|s| s.to_string()).collect()
+    }
+
+    fn rule() -> Vec<f32> {
+        let cfg = DecoderConfig { glued_same_type_bonus: 1.5, glued_type_switch_penalty: 4.0 };
+        glued_transitions(&labels(), &cfg).unwrap()
+    }
+
+    /// Every word is kept by exactly one chunk, chunks fit the window, and a kept word has
+    /// its left neighbours in the same chunk whenever they fit.
+    fn check_plan(tok_count: &[usize], budget: usize, margin: usize) -> Vec<Chunk> {
+        let chunks = plan_chunks(tok_count, budget, margin);
+        let mut covered = 0usize;
+        for c in &chunks {
+            assert_eq!(c.keep_from, covered, "kept ranges must tile the input: {c:?}");
+            assert!(c.start <= c.keep_from && c.keep_from < c.keep_to && c.keep_to <= c.end, "{c:?}");
+            let tokens: usize = tok_count[c.start..c.end].iter().sum();
+            assert!(tokens <= budget || c.end - c.start == 1, "chunk over budget: {c:?}");
+            covered = c.keep_to;
+        }
+        assert_eq!(covered, tok_count.len(), "every word must be kept by some chunk");
+        chunks
+    }
+
+    #[test]
+    fn chunks_tile_an_ordinary_long_input() {
+        let chunks = check_plan(&[1; 100], 40, 4);
+        assert_eq!(chunks[0], Chunk { start: 0, end: 40, keep_from: 0, keep_to: 36 });
+        assert_eq!(chunks[1], Chunk { start: 32, end: 72, keep_from: 36, keep_to: 68 });
+        assert_eq!(chunks[2], Chunk { start: 64, end: 100, keep_from: 68, keep_to: 100 });
+    }
+
+    #[test]
+    fn chunks_tile_around_a_word_longer_than_the_window() {
+        // The first release's planner skipped the 16 words after such a word.
+        let mut tok_count = vec![1usize; 60];
+        tok_count[30] = 500;
+        let chunks = check_plan(&tok_count, 40, 4);
+        assert!(chunks.contains(&Chunk { start: 30, end: 31, keep_from: 30, keep_to: 31 }));
+        // Nothing is held back before the oversized word: no later chunk could add context.
+        assert!(chunks.iter().any(|c| c.end == 30 && c.keep_to == 30));
+    }
+
+    #[test]
+    fn chunks_tile_for_arbitrary_token_counts() {
+        // Deterministic pseudo-random counts, with empty and oversized words mixed in.
+        let mut x = 0x2545_f491u32;
+        for case in 0..200 {
+            let n = 1 + (case * 7) % 300;
+            let tok_count: Vec<usize> = (0..n)
+                .map(|_| {
+                    x ^= x << 13;
+                    x ^= x >> 17;
+                    x ^= x << 5;
+                    match x % 20 {
+                        0 => 0,
+                        1 => 30 + (x as usize >> 8) % 200,
+                        _ => 1 + (x as usize >> 8) % 6,
+                    }
+                })
+                .collect();
+            for (budget, margin) in [(8, 2), (40, 4), (64, 16), (126, 16)] {
+                check_plan(&tok_count, budget, margin);
+            }
+        }
+    }
+
+    #[test]
+    fn rule_is_off_when_both_numbers_are_zero() {
+        assert!(glued_transitions(&labels(), &DecoderConfig::default()).is_none());
+    }
+
+    #[test]
+    fn table_rewards_same_type_and_penalises_a_type_switch() {
+        let t = rule();
+        let at = |prev: usize, cur: usize| t[prev * 4 + cur];
+        assert_eq!(at(1, 1), 1.5); // B-ssn -> B-ssn
+        assert_eq!(at(1, 2), 1.5); // B-ssn -> I-ssn
+        assert_eq!(at(1, 3), -4.0); // ssn -> phone_number
+        assert_eq!(at(1, 0), 0.0); // leaving an entity
+        assert_eq!(at(0, 1), 0.0); // entering an entity
+        assert_eq!(at(0, 0), 0.0);
+    }
+
+    #[test]
+    fn a_narrow_o_is_pulled_into_the_entity_it_is_glued_to() {
+        // "65-" is ssn; "4321" prefers O by 0.2, less than the 1.5 bonus for staying in ssn.
+        let run: [&[f32]; 2] = [&[0.0, 3.0, 0.0, 0.0], &[1.0, 0.8, 0.0, 0.0]];
+        assert_eq!(best_path(&run, &rule()), vec![1, 1]);
+    }
+
+    #[test]
+    fn a_confident_o_stays_o() {
+        let run: [&[f32]; 2] = [&[0.0, 3.0, 0.0, 0.0], &[5.0, 0.8, 0.0, 0.0]];
+        assert_eq!(best_path(&run, &rule()), vec![1, 0]);
+    }
+
+    #[test]
+    fn a_weak_type_switch_inside_a_run_is_overruled() {
+        // The middle piece narrowly prefers phone_number between two confident ssn pieces.
+        let run: [&[f32]; 3] = [&[0.0, 4.0, 0.0, 0.0], &[0.0, 1.0, 0.0, 1.3], &[0.0, 4.0, 0.0, 0.0]];
+        assert_eq!(best_path(&run, &rule()), vec![1, 1, 1]);
     }
 }

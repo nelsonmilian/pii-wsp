@@ -1,4 +1,4 @@
-"""Weight-Space Compression Analysis (strictly zero gradients).
+"""Training-free compression analysis (no gradient steps).
 
 Analyzes:
 1. Exact reachable-vocabulary pruning under `word_punct` pretokenization (lossless: 16.89M -> 9.05M)
@@ -6,12 +6,12 @@ Analyzes:
 2. Token-frequency + PII-importance weighted SVD factorization of the pruned embedding table
    (ranks 64, 96, 128, 160, 192 -> 5.3M to 7.8M total params).
 3. Hybrid Exact-Top-K + Low-Rank Tail embeddings (e.g. K=4096 exact + R=48/64 tail -> ~5.8M-6.1M).
-4. GeGLU MLP neuron activity audit across all 7 layers (on `train` probe docs only) to inspect
-   whether dead/low-contribution MLP neurons can be pruned in weight space.
+
+(The GeGLU MLP neuron activity audit lives in `audit_weights.py`.)
 
 Strict data hygiene:
-- All frequency counts and activation statistics come ONLY from `train` probe rows
-  (`train[0:25000] + train[50000:75000]`, 50k rows).
+- All frequency counts come ONLY from `train` probe rows
+  (`train[0:15000] + train[50000:65000]`, 30k rows).
 - Compression quality is measured on `dev_unseen` (5k rows).
 - `final_test` (20k rows) is NEVER touched.
 """
@@ -403,12 +403,12 @@ if __name__ == "__main__":
     )
 
     # Evaluate compression Pareto frontier!
-    print("\n3. Evaluating pure Weight-Space Compression Pareto frontier on dev_unseen (5k)...")
+    print("\n3. Evaluating the training-free compression Pareto frontier on dev_unseen (5k)...")
     results = {}
 
     # A. Exact lossless reachable-vocab pruned (9.05M)
     r_pruned = evaluate_model(pruned_model, new_tok, dev_texts, dev_gold, allowed_entities=CORE_PII_SET)
-    print_summary("WSP-Lossless Pruned Vocab (19.8k exact)", r_pruned, show_worst=0)
+    print_summary("Lossless Pruned Vocab (19.8k exact)", r_pruned, show_worst=0)
     results["lossless_9.05M"] = r_pruned
 
     # B. Weighted SVD on pruned vocab (ranks 192, 160, 128, 96, 64)
@@ -416,7 +416,7 @@ if __name__ == "__main__":
         m_svd = factorize_embeddings_weighted_svd(pruned_model, imp, rank=rank)
         res = evaluate_model(m_svd, new_tok, dev_texts, dev_gold, allowed_entities=CORE_PII_SET)
         tag = f"wsvd_r{rank}_{m_svd.param_count()/1e6:.2f}M"
-        print_summary(f"WSP-WeightedSVD rank={rank}", res, show_worst=0)
+        print_summary(f"WeightedSVD rank={rank}", res, show_worst=0)
         results[tag] = res
 
     # C. Hybrid Exact-Top-K + Weighted SVD Tail
@@ -424,7 +424,7 @@ if __name__ == "__main__":
         m_hyb = factorize_embeddings_hybrid_exact(pruned_model, imp, exact_k=exact_k, tail_rank=tail_r)
         res = evaluate_model(m_hyb, new_tok, dev_texts, dev_gold, allowed_entities=CORE_PII_SET)
         tag = f"hybrid_k{exact_k}_r{tail_r}_{m_hyb.param_count()/1e6:.2f}M"
-        print_summary(f"WSP-Hybrid Exact K={exact_k} + Tail R={tail_r}", res, show_worst=0)
+        print_summary(f"Hybrid Exact K={exact_k} + Tail R={tail_r}", res, show_worst=0)
         results[tag] = res
 
     # Save Pareto table

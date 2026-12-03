@@ -1,7 +1,7 @@
 """Pure-PyTorch ModernBERT Token Classifier supporting standard and factorized/pruned embeddings.
 
 Mirrors the Rust `candle` implementation 1-to-1 for exact parity and transparent
-weight-space inspection/editing (no `transformers` runtime dependency required).
+weight inspection and editing (no `transformers` runtime dependency required).
 """
 
 from __future__ import annotations
@@ -50,6 +50,9 @@ class ModernBertPiiConfig:
     exact_vocab_size: int = 0
     # Optional per-layer MLP intermediate sizes (for structured neuron pruning)
     layer_intermediate_sizes: Optional[List[int]] = None
+    # Optional decoding rule applied to the logits (`glued_transition_scores` in eval_pii.py);
+    # not part of the network. None = plain per-word argmax.
+    decoder: Optional[Dict[str, float]] = None
 
     @property
     def num_labels(self) -> int:
@@ -89,6 +92,7 @@ class ModernBertPiiConfig:
             embedding_rank=int(raw.get("embedding_rank", 0)),
             exact_vocab_size=int(raw.get("exact_vocab_size", 0)),
             layer_intermediate_sizes=raw.get("layer_intermediate_sizes"),
+            decoder=raw.get("decoder"),
         )
 
     def to_dict(self) -> dict:
@@ -112,6 +116,7 @@ class ModernBertPiiConfig:
             "layer_intermediate_sizes": self.layer_intermediate_sizes,
             "id2label": {str(k): v for k, v in sorted(self.id2label.items())},
             "label2id": {v: k for k, v in sorted(self.id2label.items())},
+            **({"decoder": self.decoder} if self.decoder else {}),
         }
 
 

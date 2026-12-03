@@ -11,12 +11,13 @@ import subprocess
 import time
 from collections import Counter
 from pathlib import Path
+from typing import Sequence, Tuple
 
 import torch
 from safetensors.torch import load_file
 from tokenizers import Tokenizer
 
-from wsp.eval_pii import evaluate_model, load_nemotron_rows, print_summary
+from wsp.eval_pii import DECODER_RULE, evaluate_model, load_nemotron_rows, print_summary
 from wsp.modernbert import ModernBertPiiConfig, ModernBertPiiModel
 from wsp.schema import CORE_PII_SET
 
@@ -39,6 +40,7 @@ def eval_rust_binary_on_subset(
     texts: list[str],
     golds: list[list[tuple[int, int, str]]],
     tmp_jsonl: Path,
+    extra_args: Sequence[str] = (),
 ) -> dict:
     """Stream texts directly through the compiled Rust `pii-redact --batch-jsonl` CPU binary
     and score exact-span Micro/Macro/Char F1 + measure real-world CPU latency percentiles!
@@ -49,7 +51,7 @@ def eval_rust_binary_on_subset(
 
     t0 = time.time()
     proc = subprocess.run(
-        [str(bin_path), "--model-dir", str(model_dir), "--batch-jsonl", str(tmp_jsonl)],
+        [str(bin_path), "--model-dir", str(model_dir), "--batch-jsonl", str(tmp_jsonl), *extra_args],
         capture_output=True,
         text=True,
         check=True,
@@ -115,6 +117,8 @@ def eval_rust_binary_on_subset(
         "micro_recall": mr,
         "macro_f1": macro,
         "char_redaction_f1": cf1,
+        "char_redaction_precision": cp,
+        "char_redaction_recall": cr,
         "tp": tp,
         "fp": fp,
         "fn": fn,
@@ -132,24 +136,32 @@ if __name__ == "__main__":
 
     results = {}
 
-    # 1. Reference uncompressed 16.89M ettin-17m
+    # 1. Reference uncompressed 16.89M ettin-17m: as published (per-word argmax), and under the
+    #    hand-written decoding rule the packages ship with, so the packages are compared like for like.
     orig_model = ModernBertPiiModel.from_hf_safetensors(root / "models/ettin-17m", dtype=torch.bfloat16)
     orig_tok = Tokenizer.from_file(str(root / "models/ettin-17m/tokenizer.json"))
     r_orig = evaluate_model(orig_model, orig_tok, final_texts, final_gold, allowed_entities=CORE_PII_SET)
-    print_summary("SEALED FINAL TEST — Reference ettin-17m (16.89M)", r_orig, show_worst=10)
+    print_summary("SEALED FINAL TEST — Reference ettin-17m (16.89M), per-word argmax", r_orig, show_worst=10)
     results["reference_16.89M"] = r_orig
+    r_orig_rule = evaluate_model(
+        orig_model, orig_tok, final_texts, final_gold, allowed_entities=CORE_PII_SET, decoder=DECODER_RULE
+    )
+    print_summary("SEALED FINAL TEST — Reference ettin-17m (16.89M), decoding rule", r_orig_rule, show_worst=10)
+    results["reference_16.89M_decoding_rule"] = r_orig_rule
 
-    # 2. Lossless WSP 9.06M
-    m_9m, tok_9m = load_wsp_for_eval(root / "dist/model-lossless-9m")
-    r_9m = evaluate_model(m_9m, tok_9m, final_texts, final_gold, allowed_entities=CORE_PII_SET)
-    print_summary("SEALED FINAL TEST — WSP Lossless (9.06M)", r_9m, show_worst=10)
-    results["wsp_lossless_9.06M"] = r_9m
-
-    # 3. Flagship WSP 6.93M
-    m_7m, tok_7m = load_wsp_for_eval(root / "dist/model")
-    r_7m = evaluate_model(m_7m, tok_7m, final_texts, final_gold, allowed_entities=CORE_PII_SET)
-    print_summary("SEALED FINAL TEST — WSP Flagship Hybrid (6.93M)", r_7m, show_worst=12)
-    results["wsp_flagship_6.93M"] = r_7m
+    # 2-3. The BF16 packages (before quantization), as shipped (decoding rule in their config)
+    #      and with the rule switched off.
+    for key, title, mdir in [
+        ("lossless_9.06M_bf16", "Lossless BF16 (9.06M)", root / "dist/model-lossless-9m-bf16"),
+        ("flagship_6.93M_bf16", "Flagship Hybrid BF16 (6.93M)", root / "dist/model-bf16"),
+    ]:
+        m, tok = load_wsp_for_eval(mdir)
+        r = evaluate_model(m, tok, final_texts, final_gold, allowed_entities=CORE_PII_SET)
+        print_summary(f"SEALED FINAL TEST — {title}, decoding rule", r, show_worst=10)
+        results[key] = r
+        r_plain = evaluate_model(m, tok, final_texts, final_gold, allowed_entities=CORE_PII_SET, decoder={})
+        print_summary(f"SEALED FINAL TEST — {title}, per-word argmax", r_plain, show_worst=0)
+        results[f"{key}_per_word_argmax"] = r_plain
 
     # 4. End-to-end Rust CPU binary verification on 1,000 balanced sealed test docs (500 US + 500 intl)
     sub_texts = final_texts[:500] + final_texts[10000:10500]
@@ -157,7 +169,7 @@ if __name__ == "__main__":
     print("\nRunning end-to-end compiled Rust `pii-redact` CPU binary on 1,000 sealed test docs...")
     rust_res_7m = eval_rust_binary_on_subset(
         root / "dist/pii-redact",
-        root / "dist/model",
+        root / "dist/model-bf16",
         sub_texts,
         sub_golds,
         root / "artifacts/sealed_1k.jsonl",
@@ -176,7 +188,7 @@ if __name__ == "__main__":
 
     rust_res_9m = eval_rust_binary_on_subset(
         root / "dist/pii-redact",
-        root / "dist/model-lossless-9m",
+        root / "dist/model-lossless-9m-bf16",
         sub_texts,
         sub_golds,
         root / "artifacts/sealed_1k.jsonl",

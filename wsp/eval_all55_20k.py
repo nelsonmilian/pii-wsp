@@ -8,7 +8,7 @@ from pathlib import Path
 import torch
 from tokenizers import Tokenizer
 
-from wsp.eval_pii import evaluate_model, load_nemotron_rows, print_summary
+from wsp.eval_pii import DECODER_RULE, evaluate_model, load_nemotron_rows, print_summary
 from wsp.modernbert import ModernBertPiiModel
 from wsp.schema import CORE_PII_SET, NON_CORE_ENTITIES
 from wsp.verify_quantized_final import load_quantized_in_python
@@ -27,14 +27,21 @@ if __name__ == "__main__":
 
     results = {}
 
-    # 1. Reference ettin-17m (16.89M BF16)
+    # 1. Reference ettin-17m (16.89M): as published (per-word argmax), and under the
+    #    hand-written decoding rule the packages ship with.
     ref_m = ModernBertPiiModel.from_hf_safetensors(root / "models/ettin-17m", dtype=torch.float32)
     ref_tok = Tokenizer.from_file(str(root / "models/ettin-17m/tokenizer.json"))
-    r_ref = evaluate_model(ref_m, ref_tok, texts, golds, allowed_entities=None, dtype=torch.float32)
-    print_summary("ALL 55 (20k) — ettin-17m Reference (16.89M BF16)", r_ref, show_worst=10)
-    results["ettin_17m_ref"] = r_ref
+    r_ref_plain = evaluate_model(ref_m, ref_tok, texts, golds, allowed_entities=None, dtype=torch.float32)
+    print_summary("ALL 55 (20k) — ettin-17m Reference (16.89M), per-word argmax", r_ref_plain, show_worst=10)
+    results["ettin_17m_ref"] = r_ref_plain
+    r_ref = evaluate_model(
+        ref_m, ref_tok, texts, golds, allowed_entities=None, dtype=torch.float32, decoder=DECODER_RULE
+    )
+    print_summary("ALL 55 (20k) — ettin-17m Reference (16.89M), decoding rule", r_ref, show_worst=10)
+    results["ettin_17m_ref_decoding_rule"] = r_ref
 
-    # 2-4. Quantized WSP models
+    # 2-4. Quantized packages, as shipped (decoding rule) and with the rule switched off
+    sizes = {"ettin_17m_ref": "33.0 MB"}
     for name, mdir in [
         ("lossless_9.06M_q8", root / "dist/model-lossless-9m"),
         ("flagship_6.93M_q8", root / "dist/model"),
@@ -42,30 +49,37 @@ if __name__ == "__main__":
     ]:
         m, tok = load_quantized_in_python(mdir)
         res = evaluate_model(m, tok, texts, golds, allowed_entities=None, dtype=torch.float32)
-        mb = (mdir / "model.safetensors").stat().st_size / (1024 * 1024)
-        print_summary(f"ALL 55 (20k) — {name} ({mb:.2f} MB)", res, show_worst=10)
+        sizes[name] = f"{(mdir / 'model.safetensors').stat().st_size / (1024 * 1024):.2f} MB"
+        print_summary(f"ALL 55 (20k) — {name} ({sizes[name]})", res, show_worst=10)
         results[name] = res
-
-    # Print compact comparison + Core-35 vs Non-Core-20 split
-    print("\n=== SUMMARY TABLE: ALL 55 ENTITIES ON FULL 20,000 SEALED TEST DOCS ===")
-    for k, label, mb in [
-        ("ettin_17m_ref", "ettin-17m (16.89M BF16)", "33.0 MB"),
-        ("lossless_9.06M_q8", "WSP Lossless (9.06M Q8)", "8.72 MB"),
-        ("flagship_6.93M_q8", "WSP Flagship (6.93M Q8)", "6.69 MB"),
-        ("ultra_6.93M_q4emb_q8body", "WSP Ultra (6.93M Q4/Q8)", "5.44 MB"),
-    ]:
-        d = results[k]
-        df1 = 100 * (d["micro_f1"] - r_ref["micro_f1"])
-        # Compute macro on Core-35 vs Non-Core-20 separately
-        pe = d["per_entity"]
-        core_macro = sum(pe[e]["f1"] for e in CORE_PII_SET if e in pe) / len(CORE_PII_SET)
-        noncore_macro = sum(pe[e]["f1"] for e in NON_CORE_ENTITIES if e in pe) / len(NON_CORE_ENTITIES)
-        print(
-            f"  {label:25s} | {mb:7s} | Micro F1={100*d['micro_f1']:6.2f}% ({df1:+.2f}%) | "
-            f"P={100*d['micro_precision']:6.2f}% | R={100*d['micro_recall']:6.2f}% | "
-            f"Macro55={100*d['macro_f1']:6.2f}% (Core35={100*core_macro:6.2f}%, NonCore20={100*noncore_macro:6.2f}%) | "
-            f"Char={100*d['char_redaction_f1']:6.2f}%"
+        results[f"{name}_per_word_argmax"] = evaluate_model(
+            m, tok, texts, golds, allowed_entities=None, dtype=torch.float32, decoder={}
         )
+
+    # Compact comparison + Core-35 vs Non-Core-20 split. Each row is compared with the
+    # reference under the same decoder.
+    for title, suffix_ref, suffix_pkg, base in [
+        ("DECODING RULE", "_decoding_rule", "", r_ref),
+        ("PER-WORD ARGMAX", "", "_per_word_argmax", r_ref_plain),
+    ]:
+        print(f"\n=== SUMMARY TABLE: ALL 55 ENTITIES ON FULL 20,000 SEALED TEST DOCS ({title}) ===")
+        for k, label in [
+            ("ettin_17m_ref", "ettin-17m (16.89M)"),
+            ("lossless_9.06M_q8", "Lossless (9.06M Q8)"),
+            ("flagship_6.93M_q8", "Flagship (6.93M Q8)"),
+            ("ultra_6.93M_q4emb_q8body", "Ultra (6.93M Q4/Q8)"),
+        ]:
+            d = results[k + (suffix_ref if k == "ettin_17m_ref" else suffix_pkg)]
+            df1 = 100 * (d["micro_f1"] - base["micro_f1"])
+            pe = d["per_entity"]
+            core_macro = sum(pe[e]["f1"] for e in CORE_PII_SET if e in pe) / len(CORE_PII_SET)
+            noncore_macro = sum(pe[e]["f1"] for e in NON_CORE_ENTITIES if e in pe) / len(NON_CORE_ENTITIES)
+            print(
+                f"  {label:25s} | {sizes[k]:7s} | Micro F1={100*d['micro_f1']:6.2f}% ({df1:+.2f}%) | "
+                f"P={100*d['micro_precision']:6.2f}% | R={100*d['micro_recall']:6.2f}% | "
+                f"Macro55={100*d['macro_f1']:6.2f}% (Core35={100*core_macro:6.2f}%, NonCore20={100*noncore_macro:6.2f}%) | "
+                f"Char={100*d['char_redaction_f1']:6.2f}%"
+            )
 
     # Biggest per-entity deltas on Non-Core 20 for Flagship 6.93M Q8 vs ettin-17m
     print("\n=== NON-CORE 20 ENTITIES: Flagship 6.93M Q8 vs ettin-17m (20k) ===")

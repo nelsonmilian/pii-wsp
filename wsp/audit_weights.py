@@ -1,4 +1,4 @@
-"""Weight-Space Mechanistic Audit of ettin-17m / pruned model (strictly zero gradients).
+"""Mechanistic weight audit of ettin-17m / pruned model (no gradient steps).
 
 Inspects:
 1. Classifier weight geometry (class-vector cosine similarities, B-/I- alignment, biases).

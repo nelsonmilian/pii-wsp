@@ -13,7 +13,7 @@ use clap::{Parser, ValueEnum};
 use serde::{Deserialize, Serialize};
 use tokenizers::Tokenizer;
 
-use crate::decode::{default_core_pii_set, DetectedSpan, PiiDetector};
+use crate::decode::{default_core_pii_set, pretokenize, DetectedSpan, PiiDetector};
 use crate::model::ModernBertPiiModel;
 use crate::redact::{redact_text, RedactMode};
 
@@ -37,7 +37,7 @@ enum CliMode {
 #[command(
     name = "pii-redact",
     version,
-    about = "Sub-10M pure Weight-Space Programmed ModernBERT PII detector & redactor (Candle CPU)"
+    about = "Sub-10M ModernBERT PII detector & redactor, compressed without training (Candle CPU)"
 )]
 struct Args {
     /// Input text to redact (if omitted and --file/--batch-jsonl not set, reads stdin)
@@ -87,6 +87,10 @@ struct Args {
     /// Print raw logits for input text as JSON (for exact Python-vs-Rust numerical parity verification)
     #[arg(long)]
     dump_logits: bool,
+
+    /// Print the pretokenizer's character spans, one per line (for Python-vs-Rust parity verification)
+    #[arg(long)]
+    dump_pretokens: bool,
 
     /// Run CPU latency benchmark (N iterations on input text)
     #[arg(long)]
@@ -158,8 +162,15 @@ fn main() -> Result<()> {
 
     let t_load = Instant::now();
     let model = ModernBertPiiModel::load(&model_dir, args.max_length)?;
-    let tokenizer = Tokenizer::from_file(model_dir.join("tokenizer.json"))
+    let mut tokenizer = Tokenizer::from_file(model_dir.join("tokenizer.json"))
         .map_err(|e| anyhow::anyhow!("Failed to load tokenizer.json: {e}"))?;
+    // A tokenizer.json can carry its own truncation (upstream ettin-17m ships max_length=1024).
+    // Left on, encode() silently drops everything past the limit, the chunking in `detect`
+    // never runs, and the tail of a long input comes back unredacted. Length is ours to handle.
+    tokenizer
+        .with_truncation(None)
+        .map_err(|e| anyhow::anyhow!("Failed to disable tokenizer truncation: {e}"))?;
+    tokenizer.with_padding(None);
     let detector = PiiDetector::new(model, tokenizer, args.max_length);
     let load_ms = t_load.elapsed().as_secs_f64() * 1000.0;
 
@@ -211,9 +222,25 @@ fn main() -> Result<()> {
         buf
     };
 
+    if args.dump_pretokens {
+        // One `char_start char_end` pair per line (Python str indices).
+        let stdout = io::stdout();
+        let mut out = io::BufWriter::new(stdout.lock());
+        let mut byte_pos = 0usize;
+        let mut char_pos = 0usize;
+        for (s, e, _) in pretokenize(&input_text) {
+            char_pos += input_text[byte_pos..s].chars().count();
+            let len = input_text[s..e].chars().count();
+            writeln!(out, "{} {}", char_pos, char_pos + len)?;
+            char_pos += len;
+            byte_pos = e;
+        }
+        out.flush()?;
+        return Ok(());
+    }
+
     if args.dump_logits {
-        let re = regex::Regex::new(r"\w+|[^\w\s]")?;
-        let words: Vec<&str> = re.find_iter(&input_text).map(|m| m.as_str()).collect();
+        let words: Vec<&str> = pretokenize(&input_text).into_iter().map(|m| m.2).collect();
         let enc = detector
             .tokenizer
             .encode(words.as_slice(), true)

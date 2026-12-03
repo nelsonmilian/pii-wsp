@@ -18,6 +18,15 @@ fn default_group_size() -> usize {
     32
 }
 
+/// Hand-written decoding rule applied to the logits; see `glued_transitions` in `decode.rs`.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct DecoderConfig {
+    #[serde(default)]
+    pub glued_same_type_bonus: f32,
+    #[serde(default)]
+    pub glued_type_switch_penalty: f32,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct ModelConfig {
     pub vocab_size: usize,
@@ -47,6 +56,8 @@ pub struct ModelConfig {
     pub id2label: HashMap<String, String>,
     #[serde(default)]
     pub quantization: Option<QuantConfig>,
+    #[serde(default)]
+    pub decoder: Option<DecoderConfig>,
 }
 
 fn default_local_attention() -> usize {
@@ -186,8 +197,7 @@ impl WeightStore {
                 let row_p = &packed[r * half_cols..(r + 1) * half_cols];
                 let row_s = &scales[r * n_groups..(r + 1) * n_groups];
                 let row_o = &mut out[r * cols..(r + 1) * cols];
-                for g in 0..n_groups {
-                    let sc = row_s[g];
+                for (g, &sc) in row_s.iter().enumerate() {
                     let p_base = g * half_gs;
                     let o_base = g * gs;
                     for b in 0..half_gs {
@@ -428,7 +438,7 @@ impl ModernBertAttention {
             num_heads: cfg.num_attention_heads,
             head_dim,
             hidden_size: cfg.hidden_size,
-            is_global: (layer_idx % cfg.global_attn_every_n_layers) == 0,
+            is_global: layer_idx.is_multiple_of(cfg.global_attn_every_n_layers),
             scale: 1.0 / (head_dim as f64).sqrt(),
         })
     }

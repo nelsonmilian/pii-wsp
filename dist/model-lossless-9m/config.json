@@ -234,6 +234,10 @@
     "I-vehicle_identifier": 105,
     "O": 106
   },
+  "decoder": {
+    "glued_same_type_bonus": 1.5,
+    "glued_type_switch_penalty": 4.0
+  },
   "quantization": {
     "scheme": "q8",
     "group_size": 32,

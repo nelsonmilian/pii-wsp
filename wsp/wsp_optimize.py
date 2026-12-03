@@ -1,6 +1,9 @@
-"""Pure Weight-Space Programming Optimization (strictly zero gradients).
+"""Weight-editing experiments (no gradient steps).
 
-Implements three weight-space techniques grounded in reading & editing weights directly:
+This is the project's attempt at weight-space programming: reading the weights and writing
+new ones by hand. Techniques 1 and 2 trailed the simpler frequency-weighted selection that
+shipped, and technique 3 lowered dev F1, so none of these edits is in the shipped packages
+(see docs/EXPERIMENT_REPORT.md, sections 3 and 4). The three techniques:
 1. Layer-0 Metric-Aware SVD (`M_d = |gamma_d| * sqrt(||Wqkv_0[:,d]||^2 + ||Wi_0[:,d]||^2)`):
    Reads `embeddings.norm.weight` and Layer-0's projection matrices so the low-rank tail
    subspace preserves the exact directions Layer 0 reads.
@@ -10,7 +13,7 @@ Implements three weight-space techniques grounded in reading & editing weights d
    always protecting all 256 byte tokens + special tokens.
    Also builds clean zero-remap compacted `tokenizer.json` where IDs `0..K-1` are exact
    and `K..V-1` are tail-factorized.
-3. Surgical Classifier Weight & Bias Programming (Experiment 8 style, zero gradients):
+3. Surgical classifier weight & bias edits (Experiment 8 style, zero gradients):
    Computes mean-difference failure directions `v_c = norm(mean(h_FN_c) - mean(h_FP_c))`
    and logit-margin shifts from forward passes on `train` probe docs, applying sparse,
    bounded edits to `classifier.weight` / `classifier.bias` and verifying out-of-sample
@@ -259,7 +262,7 @@ def apply_surgical_classifier_edit(
     alpha_b: float = 0.3,
     min_errors: int = 8,
 ) -> Tuple[ModernBertPiiModel, Dict]:
-    """Surgical Weight-Space Programming edit to `classifier.weight` & `classifier.bias` (zero gradients).
+    """Surgical hand-written edit to `classifier.weight` & `classifier.bias` (zero gradients).
 
     For each Core PII class row `c` with sufficient systematic errors:
     - Computes contrastive failure direction `d_c = normalize(mean(h_FN_c) - mean(h_FP_c))`
@@ -365,7 +368,7 @@ if __name__ == "__main__":
         ("opt_k8192_r32_6.47M", best_models["opt_k8192_r32"][0]),
         ("opt_k10240_r32_6.93M", best_models["opt_k10240_r32"][0]),
     ]:
-        print(f"\n--- Surgical WSP Editing on {label} ({target_m.param_count():,d} params) ---")
+        print(f"\n--- Surgical classifier editing on {label} ({target_m.param_count():,d} params) ---")
         fn_f, fp_f, tp_f = collect_classifier_failure_stats(target_m, new_tok, probe_texts, probe_gold)
         for aw, ab in [(0.04, 0.0), (0.08, 0.0), (0.12, 0.0), (0.04, 0.4), (0.08, 0.4), (0.0, 0.5)]:
             ed_m, estats = apply_surgical_classifier_edit(target_m, fn_f, fp_f, alpha_w=aw, alpha_b=ab)

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Publishes all three quantized WSP packages + Model Card + Experiment Report
+# Publishes all three quantized packages + Model Card + Experiment Report
 # to Hugging Face Hub under nmilian/pii-wsp-ettin-7m.
 #
 # Prerequisites:

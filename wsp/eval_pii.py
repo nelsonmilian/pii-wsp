@@ -2,12 +2,16 @@
 
 Data hygiene:
 - `train-00000-of-00001.parquet` (50k US [0:50000] + 50k intl [50000:100000]):
-  - WSP probe / stats / weight-space analysis: train[0:45000] + train[50000:95000] (90k rows)
-  - In-distribution sanity slice (`train_val`): train[45000:50000] + train[95000:100000] (10k rows)
+  - Token frequency / PII-context statistics: train[0:15000] + train[50000:65000] (30k rows)
+  - Activation & error audits: train[45000:47500] + train[95000:97500] (5k rows)
 - `test-00000-of-00001.parquet` (50k US [0:50000] + 50k intl [50000:100000]):
   - Unseen development slice (`dev_unseen`): test[0:2500] + test[50000:52500] (5k rows)
   - Sealed final evaluation (`final_test`): test[10000:20000] + test[60000:70000] (20k rows)
-    NEVER inspected or tuned on during compression or WSP editing.
+    NEVER used for selection during compression, weight edits or decoder tuning.
+
+Length handling: `evaluate_model` truncates each document at `max_length` (1,024) tokens and
+does not chunk, so gold spans past the cutoff count as false negatives. The Rust binary
+chunks long inputs instead.
 """
 
 from __future__ import annotations
@@ -15,7 +19,9 @@ from __future__ import annotations
 import ast
 import json
 import re
+import sys
 import time
+import unicodedata
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
@@ -28,7 +34,31 @@ from tokenizers import Tokenizer
 from wsp.modernbert import ModernBertPiiModel
 from wsp.schema import CORE_PII_SET
 
-WORD_PUNCT_RE = re.compile(r"\w+|[^\w\s]")
+
+def _combining_mark_class() -> str:
+    """Body of a regex character class matching every Unicode combining mark (category M*)."""
+    ranges: List[Tuple[int, int]] = []
+    start: Optional[int] = None
+    for cp in range(0x300, sys.maxunicode + 2):  # the first combining mark is U+0300
+        is_mark = cp <= sys.maxunicode and unicodedata.category(chr(cp))[0] == "M"
+        if is_mark and start is None:
+            start = cp
+        elif not is_mark and start is not None:
+            ranges.append((start, cp - 1))
+            start = None
+    return "".join(
+        f"\\U{a:08x}" if a == b else f"\\U{a:08x}-\\U{b:08x}" for a, b in ranges
+    )
+
+
+# Pretokenizer shared with the Rust binary (`word_punct_regex` in `pii-redact/src/decode.rs`).
+# A word is a letter, number or underscore followed by any run of letters, numbers,
+# underscores or combining marks, so a decomposed accent ("e" + U+0301) stays inside its
+# word and the tokenizer's NFC normalizer can compose it. Any other non-whitespace character
+# is a unit on its own. On text without combining marks this is exactly `\w+|[^\w\s]`.
+# `wsp/verify_rust_parity.py` checks the two implementations against each other on every
+# Unicode scalar value.
+WORD_PUNCT_RE = re.compile(rf"\w[\w{_combining_mark_class()}]*|[^\w\s]")
 
 
 @dataclass(frozen=True)
@@ -44,6 +74,48 @@ def pretokenize_word_punct(text: str) -> List[Tuple[int, int, str]]:
     return [(m.start(), m.end(), m.group()) for m in WORD_PUNCT_RE.finditer(text)]
 
 
+# Hand-written decoding rule shipped in every package's config.json under "decoder".
+# `wsp/decoder_rule.py` shows how the two numbers were chosen (train probe) and checked (dev).
+DECODER_RULE = {"glued_same_type_bonus": 1.5, "glued_type_switch_penalty": 4.0}
+
+
+def glued_transition_scores(id2label: Dict[int, str], decoder: Optional[Dict[str, float]]) -> Optional[torch.Tensor]:
+    """`[C, C]` score added when label `cur` follows label `prev` on the next word with no
+    character in between; None when the rule is off.
+
+    The table is written by hand, not trained. Pieces of one whitespace-free string
+    (`987-65-4321`, `john.smith@example.com`) rarely belong to two entity types, and an entity
+    rarely stops part-way through one, so staying in an entity type earns
+    `glued_same_type_bonus` and switching type costs `glued_type_switch_penalty`. Moving to or
+    from `O` scores 0, and so does every transition across whitespace.
+    """
+    bonus = float((decoder or {}).get("glued_same_type_bonus", 0.0))
+    penalty = float((decoder or {}).get("glued_type_switch_penalty", 0.0))
+    if bonus == 0.0 and penalty == 0.0:
+        return None
+    types = [id2label[i].split("-", 1)[1] if "-" in id2label[i] else None for i in range(len(id2label))]
+    trans = torch.zeros(len(types), len(types))
+    for prev, t_prev in enumerate(types):
+        for cur, t_cur in enumerate(types):
+            if t_prev is not None and t_cur is not None:
+                trans[prev, cur] = bonus if t_prev == t_cur else -penalty
+    return trans
+
+
+def _best_path(emissions: torch.Tensor, trans: torch.Tensor) -> List[int]:
+    """Viterbi: the label sequence maximising the words' logits plus `trans` between neighbours."""
+    score = emissions[0]
+    back = []
+    for e in emissions[1:]:
+        best, arg = (score[:, None] + trans).max(dim=0)
+        back.append(arg)
+        score = best + e
+    path = [int(score.argmax())]
+    for arg in reversed(back):
+        path.append(int(arg[path[-1]]))
+    return path[::-1]
+
+
 def decode_word_logits_to_spans(
     text: str,
     word_matches: Sequence[Tuple[int, int, str]],
@@ -54,11 +126,14 @@ def decode_word_logits_to_spans(
     merge_adjacent_gap: int = 1,
     o_id: Optional[int] = None,
     confidence_threshold: Optional[float] = None,
+    glued_transitions: Optional[torch.Tensor] = None,
 ) -> List[Span]:
     """Pool subword logits per word (mean), decode BIO spans, and merge adjacent same-label spans.
 
-    Matches `ettin-pii`'s official aggregation rule (`next.start <= cur.end + 1`) and
-    is mirrored 1-to-1 in our Rust `candle` executable.
+    Each word takes its highest-scoring label. With `glued_transitions` (see
+    `glued_transition_scores`), words that touch with no character in between are labelled
+    together instead, by the best path through the run. Mirrored in the Rust binary
+    (`decode_from_word_logits`); the span merge rule is ettin-pii's (`next.start <= cur.end + 1`).
     """
     if not word_matches:
         return []
@@ -71,24 +146,35 @@ def decode_word_logits_to_spans(
     for ti, wid in enumerate(word_ids):
         if wid is not None:
             by_word.setdefault(wid, []).append(ti)
+    if not by_word:
+        return []
 
-    # Compute pooled word-level predictions and scores
+    wids = sorted(by_word)
+    pooled = torch.stack(
+        [logits[by_word[w][0]] if len(by_word[w]) == 1 else logits[by_word[w]].mean(dim=0) for w in wids]
+    )
+    pids = pooled.argmax(dim=-1).tolist()
+    if glued_transitions is not None:
+        i = 0
+        while i < len(wids):
+            j = i
+            while (
+                j + 1 < len(wids)
+                and wids[j + 1] == wids[j] + 1
+                and word_matches[wids[j + 1]][0] == word_matches[wids[j]][1]
+            ):
+                j += 1
+            if j > i:
+                pids[i : j + 1] = _best_path(pooled[i : j + 1], glued_transitions)
+            i = j + 1
+    scores = torch.softmax(pooled, dim=-1)[torch.arange(len(wids)), torch.tensor(pids)].tolist()
+
     word_spans: List[Tuple[int, int, str, float]] = []
-    for wid in sorted(by_word.keys()):
-        tidxs = by_word[wid]
-        if len(tidxs) == 1:
-            w_logits = logits[tidxs[0]]
-        else:
-            w_logits = logits[tidxs].mean(dim=0)
-        probs = torch.softmax(w_logits, dim=-1)
-        score_t, pred_t = probs.max(dim=-1)
-        pid = int(pred_t.item())
-        sc = float(score_t.item())
+    for wid, pid, sc in zip(wids, pids, scores):
         if confidence_threshold is not None and pid != o_id and sc < confidence_threshold:
             pid = o_id
-        lbl = id2label[pid]
         ws, we, _ = word_matches[wid]
-        word_spans.append((ws, we, lbl, sc))
+        word_spans.append((ws, we, id2label[pid], sc))
 
     # Decode BIO sequence over words
     raw_spans: List[Span] = []
@@ -181,27 +267,21 @@ def load_nemotron_rows(
 
 
 @torch.no_grad()
-def evaluate_model(
+def iter_token_logits(
     model: ModernBertPiiModel,
     tokenizer: Tokenizer,
     texts: Sequence[str],
-    gold_spans_list: Sequence[Sequence[Tuple[int, int, str]]],
-    allowed_entities: Optional[Set[str]] = CORE_PII_SET,
     batch_size: int = 64,
     max_length: int = 1024,
     device: str = "cuda",
     dtype: torch.dtype = torch.bfloat16,
-    merge_adjacent_gap: int = 1,
-    confidence_threshold: Optional[float] = None,
-) -> Dict:
-    """Run strictly gradient-free batched forward passes and compute exact & redaction metrics."""
+):
+    """Run batched forward passes; yield `(text_index, word_matches, word_ids, token_logits)`
+    per text, shortest first. A text longer than `max_length` tokens is truncated."""
     model = model.to(device=device, dtype=dtype).eval()
-    id2label = model.cfg.id2label
     pad_id = model.cfg.pad_token_id
     sep_id = model.cfg.sep_token_id
-    o_id = next(k for k, v in id2label.items() if v == "O")
 
-    t0 = time.time()
     indexed = []
     for idx, txt in enumerate(texts):
         matches = pretokenize_word_punct(txt)
@@ -219,17 +299,6 @@ def evaluate_model(
             wids = wids[: max_length - 1] + [None]
         indexed.append((len(ids), idx, ids, wids, matches))
     indexed.sort(key=lambda x: x[0])
-
-    tp_by_ent = Counter()
-    fp_by_ent = Counter()
-    fn_by_ent = Counter()
-    gold_chars_total = 0
-    gold_chars_covered = 0
-    pred_chars_total = 0
-    pred_chars_correct = 0
-    untyped_tp = 0
-    untyped_fp = 0
-    untyped_fn = 0
 
     for b_start in range(0, len(indexed), batch_size):
         batch = indexed[b_start : b_start + batch_size]
@@ -251,52 +320,101 @@ def evaluate_model(
         )
 
         for bi, (slen, orig_idx, _, wids, matches) in enumerate(batch):
-            txt = texts[orig_idx]
-            pred_spans = decode_word_logits_to_spans(
-                txt,
-                matches,
-                wids,
-                logits_batch[bi, :slen],
-                id2label,
-                allowed_entities=allowed_entities,
-                merge_adjacent_gap=merge_adjacent_gap,
-                o_id=o_id,
-                confidence_threshold=confidence_threshold,
-            )
-            pred_set = {(sp.start, sp.end, sp.label) for sp in pred_spans}
-            gold_set = set(gold_spans_list[orig_idx])
+            yield orig_idx, matches, wids, logits_batch[bi, :slen]
 
-            for item in pred_set & gold_set:
-                tp_by_ent[item[2]] += 1
-            for item in pred_set - gold_set:
-                fp_by_ent[item[2]] += 1
-            for item in gold_set - pred_set:
-                fn_by_ent[item[2]] += 1
 
-            p_un = {(s, e) for s, e, _ in pred_set}
-            g_un = {(s, e) for s, e, _ in gold_set}
-            untyped_tp += len(p_un & g_un)
-            untyped_fp += len(p_un - g_un)
-            untyped_fn += len(g_un - p_un)
+def predict_spans(
+    model: ModernBertPiiModel,
+    tokenizer: Tokenizer,
+    texts: Sequence[str],
+    allowed_entities: Optional[Set[str]] = CORE_PII_SET,
+    batch_size: int = 64,
+    max_length: int = 1024,
+    device: str = "cuda",
+    dtype: torch.dtype = torch.bfloat16,
+    merge_adjacent_gap: int = 1,
+    confidence_threshold: Optional[float] = None,
+    decoder: Optional[Dict[str, float]] = None,
+) -> List[List[Span]]:
+    """Decode one span list per text, in input order.
 
-            if gold_set or pred_set:
-                g_mask = bytearray(len(txt))
-                p_mask = bytearray(len(txt))
-                for s, e, _ in gold_set:
-                    for c in range(s, min(e, len(txt))):
-                        g_mask[c] = 1
-                for s, e, _ in pred_set:
-                    for c in range(s, min(e, len(txt))):
-                        p_mask[c] = 1
-                g_cnt = sum(g_mask)
-                p_cnt = sum(p_mask)
-                ov_cnt = sum(1 for a, b in zip(g_mask, p_mask) if a and b)
-                gold_chars_total += g_cnt
-                gold_chars_covered += ov_cnt
-                pred_chars_total += p_cnt
-                pred_chars_correct += ov_cnt
+    `decoder` defaults to the rule in the model's own config (`model.cfg.decoder`); pass `{}`
+    for plain per-word argmax.
+    """
+    id2label = model.cfg.id2label
+    o_id = next(k for k, v in id2label.items() if v == "O")
+    glued_transitions = glued_transition_scores(id2label, model.cfg.decoder if decoder is None else decoder)
 
-    elapsed = time.time() - t0
+    out: List[List[Span]] = [[] for _ in texts]
+    for idx, matches, wids, logits in iter_token_logits(
+        model, tokenizer, texts, batch_size=batch_size, max_length=max_length, device=device, dtype=dtype
+    ):
+        out[idx] = decode_word_logits_to_spans(
+            texts[idx],
+            matches,
+            wids,
+            logits,
+            id2label,
+            allowed_entities=allowed_entities,
+            merge_adjacent_gap=merge_adjacent_gap,
+            o_id=o_id,
+            confidence_threshold=confidence_threshold,
+            glued_transitions=glued_transitions,
+        )
+    return out
+
+
+def score_spans(
+    texts: Sequence[str],
+    all_pred: Sequence[Sequence[Span]],
+    gold_spans_list: Sequence[Sequence[Tuple[int, int, str]]],
+) -> Dict:
+    """Exact-span (typed and untyped) and char-level redaction metrics."""
+    tp_by_ent = Counter()
+    fp_by_ent = Counter()
+    fn_by_ent = Counter()
+    gold_chars_total = 0
+    gold_chars_covered = 0
+    pred_chars_total = 0
+    pred_chars_correct = 0
+    untyped_tp = 0
+    untyped_fp = 0
+    untyped_fn = 0
+
+    for txt, pred_spans, gold_spans in zip(texts, all_pred, gold_spans_list):
+        pred_set = {(sp.start, sp.end, sp.label) for sp in pred_spans}
+        gold_set = set(gold_spans)
+
+        for item in pred_set & gold_set:
+            tp_by_ent[item[2]] += 1
+        for item in pred_set - gold_set:
+            fp_by_ent[item[2]] += 1
+        for item in gold_set - pred_set:
+            fn_by_ent[item[2]] += 1
+
+        p_un = {(s, e) for s, e, _ in pred_set}
+        g_un = {(s, e) for s, e, _ in gold_set}
+        untyped_tp += len(p_un & g_un)
+        untyped_fp += len(p_un - g_un)
+        untyped_fn += len(g_un - p_un)
+
+        if gold_set or pred_set:
+            g_mask = bytearray(len(txt))
+            p_mask = bytearray(len(txt))
+            for s, e, _ in gold_set:
+                for c in range(s, min(e, len(txt))):
+                    g_mask[c] = 1
+            for s, e, _ in pred_set:
+                for c in range(s, min(e, len(txt))):
+                    p_mask[c] = 1
+            g_cnt = sum(g_mask)
+            p_cnt = sum(p_mask)
+            ov_cnt = sum(1 for a, b in zip(g_mask, p_mask) if a and b)
+            gold_chars_total += g_cnt
+            gold_chars_covered += ov_cnt
+            pred_chars_total += p_cnt
+            pred_chars_correct += ov_cnt
+
     total_tp = sum(tp_by_ent.values())
     total_fp = sum(fp_by_ent.values())
     total_fn = sum(fn_by_ent.values())
@@ -331,8 +449,6 @@ def evaluate_model(
 
     return {
         "num_docs": len(texts),
-        "elapsed_sec": elapsed,
-        "param_count": model.param_count(),
         "micro_precision": micro_p,
         "micro_recall": micro_r,
         "micro_f1": micro_f1,
@@ -345,6 +461,44 @@ def evaluate_model(
         "fp": total_fp,
         "fn": total_fn,
         "per_entity": per_entity,
+    }
+
+
+def evaluate_model(
+    model: ModernBertPiiModel,
+    tokenizer: Tokenizer,
+    texts: Sequence[str],
+    gold_spans_list: Sequence[Sequence[Tuple[int, int, str]]],
+    allowed_entities: Optional[Set[str]] = CORE_PII_SET,
+    batch_size: int = 64,
+    max_length: int = 1024,
+    device: str = "cuda",
+    dtype: torch.dtype = torch.bfloat16,
+    merge_adjacent_gap: int = 1,
+    confidence_threshold: Optional[float] = None,
+    decoder: Optional[Dict[str, float]] = None,
+) -> Dict:
+    """Predict spans for every text and compute exact-span & char-level redaction metrics."""
+    t0 = time.time()
+    all_pred = predict_spans(
+        model,
+        tokenizer,
+        texts,
+        allowed_entities=allowed_entities,
+        batch_size=batch_size,
+        max_length=max_length,
+        device=device,
+        dtype=dtype,
+        merge_adjacent_gap=merge_adjacent_gap,
+        confidence_threshold=confidence_threshold,
+        decoder=decoder,
+    )
+    scores = score_spans(texts, all_pred, gold_spans_list)
+    return {
+        "num_docs": scores.pop("num_docs"),
+        "elapsed_sec": time.time() - t0,
+        "param_count": model.param_count(),
+        **scores,
     }
 
 

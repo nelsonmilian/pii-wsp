@@ -1,4 +1,4 @@
-"""Verify exact Python-vs-Rust parity and sealed 20k final_test accuracy for all quantized WSP models."""
+"""Verify Python-vs-Rust logit parity and sealed 20k final_test accuracy for the shipped packages."""
 
 from __future__ import annotations
 
@@ -16,6 +16,21 @@ from wsp.final_eval_and_bench import eval_rust_binary_on_subset
 from wsp.modernbert import ModernBertPiiConfig, ModernBertPiiModel
 from wsp.quantize_wsp import dequantize_group_int4, dequantize_row_int8
 from wsp.schema import CORE_PII_SET
+
+
+SEALED_KEYS = (
+    "micro_f1",
+    "micro_precision",
+    "micro_recall",
+    "macro_f1",
+    "untyped_span_f1",
+    "char_redaction_f1",
+    "char_redaction_precision",
+    "char_redaction_recall",
+    "tp",
+    "fp",
+    "fn",
+)
 
 
 def load_quantized_in_python(mdir: Path) -> Tuple[ModernBertPiiModel, Tokenizer]:
@@ -104,6 +119,11 @@ if __name__ == "__main__":
         fbytes = (mdir / "model.safetensors").stat().st_size
         res20k = evaluate_model(m, tok, final_texts, final_gold, allowed_entities=CORE_PII_SET, dtype=torch.float32)
         print_summary(f"SEALED 20K — {name} ({fbytes/1024/1024:.2f} MB)", res20k, show_worst=0)
+        # The same weights with the decoding rule in the package config switched off
+        res20k_plain = evaluate_model(
+            m, tok, final_texts, final_gold, allowed_entities=CORE_PII_SET, dtype=torch.float32, decoder={}
+        )
+        print_summary(f"SEALED 20K — {name}, per-word argmax", res20k_plain, show_worst=0)
 
         rust_1k = eval_rust_binary_on_subset(
             bin_path, mdir, sub_texts, sub_golds, root / "artifacts/sealed_1k.jsonl"
@@ -126,14 +146,8 @@ if __name__ == "__main__":
             "size_bytes": fbytes,
             "size_mb": round(fbytes / (1024 * 1024), 3),
             "params": m.param_count(),
-            "sealed_20k": {
-                "micro_f1": res20k["micro_f1"],
-                "micro_precision": res20k["micro_precision"],
-                "micro_recall": res20k["micro_recall"],
-                "macro_f1": res20k["macro_f1"],
-                "untyped_span_f1": res20k["untyped_span_f1"],
-                "char_redaction_f1": res20k["char_redaction_f1"],
-            },
+            "sealed_20k": {k: res20k[k] for k in SEALED_KEYS},
+            "sealed_20k_per_word_argmax": {k: res20k_plain[k] for k in SEALED_KEYS},
             "rust_cpu_1k": rust_1k,
             "bench_line": bench_out,
         }

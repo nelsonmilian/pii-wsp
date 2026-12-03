@@ -1,4 +1,4 @@
-"""Weight-Space Quantization Sweep (strictly zero gradients): BF16 -> INT8 -> Mixed Q4/Q8 -> Full Q4.
+"""Post-training quantization sweep (no gradient steps): BF16 -> INT8 -> Mixed Q4/Q8 -> Full Q4.
 
 Implements clean, candle-friendly symmetric quantization stored directly inside `model.safetensors`:
 - `q8`: Per-row symmetric INT8 (`q: int8 [-127..127]`, `scale: float16 [rows, 1]`).
@@ -8,8 +8,9 @@ Implements clean, candle-friendly symmetric quantization stored directly inside 
 - `q4_emb_q8_body`: Embeddings (`emb_exact`/`tok_embeddings`, `emb_u`) in `q4_g32`,
   4.00M transformer backbone & head in `q8`.
 
-Evaluates quantization accuracy strictly on `dev_unseen` (5k unseen docs) first to pick
-the best size-vs-F1 winners before touching `final_test`.
+Reads the BF16 packages written by `wsp/export_wsp_models.py`, sweeps every scheme on
+`dev_unseen` (5k unseen docs) into `artifacts/quant_*`, then writes the three shipped
+packages into `dist/`.
 """
 
 from __future__ import annotations
@@ -75,7 +76,7 @@ def quantize_model_and_package(
     scheme: str,
     group_size: int = 32,
 ) -> Tuple[ModernBertPiiModel, int, int]:
-    """Quantize a WSP model package into `out_dir` and return (dequantized_eval_model, file_bytes, param_count)."""
+    """Quantize a model package into `out_dir` and return (dequantized_eval_model, file_bytes, param_count)."""
     with open(src_dir / "config.json") as f:
         cfg_dict = json.load(f)
     sd = load_file(str(src_dir / "model.safetensors"))
@@ -158,8 +159,8 @@ if __name__ == "__main__":
 
     summary = {}
     for base_name, src_dir in [
-        ("flagship_6.93M", root / "dist/model"),
-        ("lossless_9.06M", root / "dist/model-lossless-9m"),
+        ("flagship_6.93M", root / "dist/model-bf16"),
+        ("lossless_9.06M", root / "dist/model-lossless-9m-bf16"),
     ]:
         orig_mb = (src_dir / "model.safetensors").stat().st_size / (1024 * 1024)
         print(f"\n=== QUANTIZING {base_name} (BF16 = {orig_mb:.2f} MB) ===")
@@ -167,7 +168,11 @@ if __name__ == "__main__":
         for scheme in ["q8", "q4_emb_q8_body", "q4_all"]:
             out_dir = root / "artifacts" / f"quant_{base_name}_{scheme}"
             m_q, fbytes, pcnt = quantize_model_and_package(src_dir, out_dir, scheme=scheme, group_size=32)
-            res = evaluate_model(m_q, tok, dev_texts, dev_gold, allowed_entities=CORE_PII_SET, dtype=torch.float32)
+            # Schemes are compared under plain per-word argmax (`decoder={}`), so the sweep
+            # measures quantization alone and not the decoding rule in the package config.
+            res = evaluate_model(
+                m_q, tok, dev_texts, dev_gold, allowed_entities=CORE_PII_SET, dtype=torch.float32, decoder={}
+            )
             mb = fbytes / (1024 * 1024)
             print(
                 f"  {scheme:15s} | {mb:5.2f} MB ({orig_mb/mb:.2f}x smaller) | "
@@ -188,3 +193,14 @@ if __name__ == "__main__":
     with open(root / "artifacts/quantization_dev_sweep.json", "w") as f:
         json.dump(summary, f, indent=2)
     print("\nSaved quantization sweep to artifacts/quantization_dev_sweep.json")
+
+    # The shipped packages. Q8 costs under 0.1 F1 on dev for both sizes; Q4 embeddings with a
+    # Q8 body is the smallest build that stays usable; Q4 everywhere is not (see the sweep).
+    print("\n=== PACKAGING THE SHIPPED MODELS ===")
+    for src, scheme, dst in [
+        ("dist/model-bf16", "q8", "dist/model"),
+        ("dist/model-lossless-9m-bf16", "q8", "dist/model-lossless-9m"),
+        ("dist/model-bf16", "q4_emb_q8_body", "dist/model-ultra-5mb"),
+    ]:
+        _, fbytes, pcnt = quantize_model_and_package(root / src, root / dst, scheme=scheme, group_size=32)
+        print(f"  {src} --{scheme}--> {dst} | {pcnt:,d} params | {fbytes/1024/1024:.2f} MB")

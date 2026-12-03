@@ -1,15 +1,14 @@
-"""Finalize Pure Weight-Space Compressed Models & Surgical Calibration (zero gradients).
+"""Build the two BF16 packages that `wsp/quantize_wsp.py` turns into the shipped models.
 
-Tests:
-1. LayerNorm-space frequency+PII-weighted Hybrid Exact-K + Tail-SVD (avoiding the junk-token
-   displacement seen in raw Frobenius iteration) across 6.47M, 6.93M, 7.09M, 7.39M, and 9.06M.
-2. Zero-remap tokenizer ID reordering (`0..K-1` exact, `K..V-1` tail) so Rust `candle`
-   needs ZERO `tok_remap` tensor!
-3. Targeted surgical WSP edit (greedy coordinate bias/direction check on only the weakest
-   classes `fax_number`, `phone_number`, `unique_id`, `tax_id`, `ssn`, `ipv6`, strictly
-   diagnosed on `train` probe and accepted only if strictly helpful without hurting others).
-4. Exports the flagship sub-7M model (`dist/model`, ~6.93M) AND the lossless sub-10M model
-   (`dist/model-lossless-9m`, 9.06M) in compact BF16 safetensors + clean `tokenizer.json`.
+1. Compares raw-space and LayerNorm-space weighted tail SVD for the hybrid embedding
+   (exact rows for the top-K tokens, rank-R factors for the rest) at 6.47M, 6.93M, 7.09M
+   and 7.39M parameters, on the unseen dev slice.
+2. Reorders tokenizer IDs (`0..K-1` exact, `K..V-1` tail) so the runtime needs no remap tensor.
+3. Writes `dist/model-bf16` (flagship, 6.93M) and `dist/model-lossless-9m-bf16` (9.06M):
+   BF16 safetensors, `config.json` carrying the hand-written decoding rule, and a
+   `tokenizer.json` without truncation.
+
+No gradient steps. Needs `artifacts/probe_tok_stats.pt` from `wsp/compress_analyze.py`.
 """
 
 from __future__ import annotations
@@ -27,6 +26,7 @@ from wsp.compress_analyze import (
     compute_reachable_vocab_and_prune_tokenizer,
 )
 from wsp.eval_pii import (
+    DECODER_RULE,
     evaluate_model,
     load_nemotron_rows,
     pretokenize_word_punct,
@@ -148,10 +148,16 @@ def save_clean_wsp_package(
     from safetensors.torch import save_file
 
     out_dir.mkdir(parents=True, exist_ok=True)
+    # The decoding rule is added to the package here and not to `model.cfg`: compression
+    # candidates are compared under plain per-word argmax, so the rule cannot influence
+    # which one is exported.
     with open(out_dir / "config.json", "w") as f:
-        json.dump(model.cfg.to_dict(), f, indent=2)
+        json.dump({**model.cfg.to_dict(), "decoder": dict(DECODER_RULE)}, f, indent=2)
+    # Ship the tokenizer without upstream's baked-in truncation (max_length=1024) or padding:
+    # the runtime owns length handling (Rust chunks long inputs, `evaluate_model` truncates
+    # explicitly). With truncation left in, text past 1,024 tokens is silently never scored.
     with open(out_dir / "tokenizer.json", "w") as f:
-        json.dump(tok_json, f)
+        json.dump({**tok_json, "truncation": None, "padding": None}, f)
 
     tensors = {}
     total_params = 0
@@ -209,11 +215,11 @@ if __name__ == "__main__":
                 if best_7m is None or res["micro_f1"] > best_7m[0]:
                     best_7m = (res["micro_f1"], mode, m, rtj, res)
 
-    # Export flagship sub-7M model (`dist/model`: 6.93M params, ~14MB bf16)
+    # Flagship 6.93M (~13.2 MB as BF16)
     f1_7m, mode_7m, m_7m, tj_7m, res_7m = best_7m
-    p_7m = save_clean_wsp_package(m_7m, tj_7m, root / "dist/model", dtype=torch.bfloat16)
-    print(f"\nExported flagship 6.93M model ({mode_7m}, {p_7m:,d} saved params, dev_unseen F1={100*f1_7m:.2f}%) -> dist/model")
+    p_7m = save_clean_wsp_package(m_7m, tj_7m, root / "dist/model-bf16", dtype=torch.bfloat16)
+    print(f"\nExported flagship 6.93M model ({mode_7m}, {p_7m:,d} saved params, dev_unseen F1={100*f1_7m:.2f}%) -> dist/model-bf16")
 
-    # Export lossless 9.06M model (`dist/model-lossless-9m`: 9.06M params, ~18MB bf16)
-    p_9m = save_clean_wsp_package(pruned, pruned_tj, root / "dist/model-lossless-9m", dtype=torch.bfloat16)
-    print(f"Exported lossless 9.06M model ({p_9m:,d} saved params, dev_unseen F1=96.78%) -> dist/model-lossless-9m")
+    # Lossless 9.06M (~17.3 MB as BF16)
+    p_9m = save_clean_wsp_package(pruned, pruned_tj, root / "dist/model-lossless-9m-bf16", dtype=torch.bfloat16)
+    print(f"Exported lossless 9.06M model ({p_9m:,d} saved params) -> dist/model-lossless-9m-bf16")
