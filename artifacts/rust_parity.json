@@ -1,0 +1,23 @@
+{
+  "pretokenizer_mismatched_assigned_code_points": 0,
+  "spans": {
+    "flagship_6.93M_q8": {
+      "dev_docs": 1000,
+      "dev_identical": 1000,
+      "edge_cases": 5,
+      "edge_identical": 5
+    },
+    "lossless_9.06M_q8": {
+      "dev_docs": 1000,
+      "dev_identical": 1000,
+      "edge_cases": 5,
+      "edge_identical": 5
+    },
+    "ultra_6.93M_q4emb_q8body": {
+      "dev_docs": 1000,
+      "dev_identical": 1000,
+      "edge_cases": 5,
+      "edge_identical": 5
+    }
+  }
+}

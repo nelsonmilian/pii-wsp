@@ -1,7 +1,7 @@
 {
   "core35": {
     "num_docs": 5000,
-    "elapsed_sec": 18.773848056793213,
+    "elapsed_sec": 12.850879430770874,
     "param_count": 16890731,
     "micro_precision": 0.9648674000170546,
     "micro_recall": 0.9707446808510638,
@@ -334,7 +334,7 @@
   },
   "all55": {
     "num_docs": 5000,
-    "elapsed_sec": 18.592793703079224,
+    "elapsed_sec": 12.201946020126343,
     "param_count": 16890731,
     "micro_precision": 0.935798873078025,
     "micro_recall": 0.9187979089992733,

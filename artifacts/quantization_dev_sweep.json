@@ -11,7 +11,7 @@
   },
   "flagship_6.93M_q4_emb_q8_body": {
     "params": 6930923,
-    "size_bytes": 5700402,
+    "size_bytes": 5700418,
     "size_mb": 5.436,
     "micro_f1": 0.9524930451530067,
     "micro_precision": 0.9503373473396532,
@@ -21,7 +21,7 @@
   },
   "flagship_6.93M_q4_all": {
     "params": 6930923,
-    "size_bytes": 3924380,
+    "size_bytes": 3924388,
     "size_mb": 3.743,
     "micro_f1": 0.43744152419834986,
     "micro_precision": 0.4337156350143363,
@@ -41,7 +41,7 @@
   },
   "lossless_9.06M_q4_emb_q8_body": {
     "params": 9056107,
-    "size_bytes": 6891850,
+    "size_bytes": 6891858,
     "size_mb": 6.573,
     "micro_f1": 0.9566962760505636,
     "micro_precision": 0.9524659863945578,

@@ -1,0 +1,99 @@
+{
+  "slice": "sealed",
+  "num_docs": 20000,
+  "natural": {
+    "num_docs": 64,
+    "max_tokens": 5211,
+    "gold_spans": 416,
+    "rust_chunked": {
+      "micro_f1": 0.8992248062015504,
+      "micro_precision": 0.9720670391061452,
+      "micro_recall": 0.8365384615384616,
+      "char_redaction_recall": 0.9328392774432608,
+      "char_redaction_precision": 0.997358864311654,
+      "tp": 348,
+      "fp": 10,
+      "fn": 68
+    },
+    "rust_single_window": {
+      "micro_f1": 0.8940568475452197,
+      "micro_precision": 0.9664804469273743,
+      "micro_recall": 0.8317307692307693,
+      "char_redaction_recall": 0.926046008954763,
+      "char_redaction_precision": 0.9937044400265076,
+      "tp": 346,
+      "fp": 12,
+      "fn": 70
+    },
+    "python_harness_truncated": {
+      "micro_f1": 0.7694524495677233,
+      "micro_precision": 0.960431654676259,
+      "micro_recall": 0.6418269230769231,
+      "char_redaction_recall": 0.686583294735217,
+      "char_redaction_precision": 0.9964149675106431,
+      "tp": 267,
+      "fp": 11,
+      "fn": 149
+    },
+    "misses": {
+      "chunked": 68,
+      "single_window": 70,
+      "in_both": 67,
+      "documents_with_a_miss": 9,
+      "single_window_documents_identical_in_python_and_rust": 64,
+      "most_in_one_document": {
+        "misses": 53,
+        "gold_spans": 58,
+        "tokens": 2392,
+        "most_missed_text": "octocat",
+        "most_missed_count": 52
+      }
+    }
+  },
+  "stitched": {
+    "num_docs": 1000,
+    "num_inputs": 100,
+    "max_tokens": 6338,
+    "gold_spans": 4535,
+    "rust_one_document_at_a_time": {
+      "micro_f1": 0.9698437156064275,
+      "micro_precision": 0.9681388705778949,
+      "micro_recall": 0.9715545755237045,
+      "char_redaction_recall": 0.9924367721039211,
+      "char_redaction_precision": 0.990321138770458,
+      "tp": 4406,
+      "fp": 145,
+      "fn": 129
+    },
+    "rust_one_document_at_a_time_window_256": {
+      "micro_f1": 0.9711517286941201,
+      "micro_precision": 0.9698702441170002,
+      "micro_recall": 0.9724366041896362,
+      "char_redaction_recall": 0.9922300323892219,
+      "char_redaction_precision": 0.9902510316368638,
+      "tp": 4410,
+      "fp": 137,
+      "fn": 125
+    },
+    "rust_chunked": {
+      "micro_f1": 0.9672149243845898,
+      "micro_precision": 0.9683908045977011,
+      "micro_recall": 0.9660418963616317,
+      "char_redaction_recall": 0.990421059885604,
+      "char_redaction_precision": 0.9917024616605427,
+      "tp": 4381,
+      "fp": 143,
+      "fn": 154
+    },
+    "rust_single_window": {
+      "micro_f1": 0.9617728531855955,
+      "micro_precision": 0.9665924276169265,
+      "micro_recall": 0.9570011025358324,
+      "char_redaction_recall": 0.9850802839225415,
+      "char_redaction_precision": 0.9929321872015282,
+      "tp": 4340,
+      "fp": 150,
+      "fn": 195
+    }
+  }
+}
