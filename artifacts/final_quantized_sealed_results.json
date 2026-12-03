@@ -1,0 +1,98 @@
+{
+  "flagship_6.93M_q8": {
+    "size_bytes": 7020098,
+    "size_mb": 6.695,
+    "params": 6930923,
+    "sealed_20k": {
+      "micro_f1": 0.9613488285509135,
+      "micro_precision": 0.9595778341703741,
+      "micro_recall": 0.9631263721039283,
+      "macro_f1": 0.9527733146089387,
+      "untyped_span_f1": 0.9706034093024494,
+      "char_redaction_f1": 0.9897286790181693
+    },
+    "rust_cpu_1k": {
+      "num_docs": 1000,
+      "wall_sec": 44.77070069313049,
+      "docs_per_sec": 22.336036392511442,
+      "mean_ms": 44.70007578200003,
+      "p50_ms": 36.686521,
+      "p90_ms": 72.606576,
+      "p95_ms": 86.426385,
+      "p99_ms": 124.31274400000001,
+      "micro_f1": 0.9628085573230938,
+      "micro_precision": 0.9572425828970331,
+      "micro_recall": 0.9684396380489958,
+      "macro_f1": 0.9469517796603855,
+      "char_redaction_f1": 0.9918001722652885,
+      "tp": 4388,
+      "fp": 196,
+      "fn": 143
+    },
+    "bench_line": "Model load: 54.7 ms | Bench (20 runs, 201 chars, 11 spans): mean=23.93 ms, p50=24.43 ms, p95=27.30 ms (41.8 docs/s)"
+  },
+  "lossless_9.06M_q8": {
+    "size_bytes": 9144890,
+    "size_mb": 8.721,
+    "params": 9056107,
+    "sealed_20k": {
+      "micro_f1": 0.9643949369239264,
+      "micro_precision": 0.9609459316474447,
+      "micro_recall": 0.9678687895645501,
+      "macro_f1": 0.9545053399208991,
+      "untyped_span_f1": 0.9738988234294694,
+      "char_redaction_f1": 0.9909174873095828
+    },
+    "rust_cpu_1k": {
+      "num_docs": 1000,
+      "wall_sec": 45.090491771698,
+      "docs_per_sec": 22.177624610154975,
+      "mean_ms": 45.00963293000003,
+      "p50_ms": 37.141382,
+      "p90_ms": 73.650378,
+      "p95_ms": 86.759139,
+      "p99_ms": 120.629416,
+      "micro_f1": 0.9664767747589834,
+      "micro_precision": 0.9595388296715249,
+      "micro_recall": 0.9735157801809755,
+      "macro_f1": 0.9510519253008931,
+      "char_redaction_f1": 0.9931693048864418,
+      "tp": 4411,
+      "fp": 186,
+      "fn": 120
+    },
+    "bench_line": "Model load: 70.0 ms | Bench (20 runs, 201 chars, 11 spans): mean=23.36 ms, p50=23.59 ms, p95=27.10 ms (42.8 docs/s)"
+  },
+  "ultra_6.93M_q4emb_q8body": {
+    "size_bytes": 5700418,
+    "size_mb": 5.436,
+    "params": 6930923,
+    "sealed_20k": {
+      "micro_f1": 0.9495915775152395,
+      "micro_precision": 0.9471000434648942,
+      "micro_recall": 0.9520962550887738,
+      "macro_f1": 0.9357011387704747,
+      "untyped_span_f1": 0.9598805291157134,
+      "char_redaction_f1": 0.987355678299269
+    },
+    "rust_cpu_1k": {
+      "num_docs": 1000,
+      "wall_sec": 44.433204889297485,
+      "docs_per_sec": 22.505691464107453,
+      "mean_ms": 44.36459958500002,
+      "p50_ms": 36.610381999999994,
+      "p90_ms": 73.09643200000001,
+      "p95_ms": 85.549081,
+      "p99_ms": 129.18228200000001,
+      "micro_f1": 0.9488331324641174,
+      "micro_precision": 0.9421235857267188,
+      "micro_recall": 0.955638931803134,
+      "macro_f1": 0.9273514776872421,
+      "char_redaction_f1": 0.9883608649170604,
+      "tp": 4330,
+      "fp": 266,
+      "fn": 201
+    },
+    "bench_line": "Model load: 58.3 ms | Bench (20 runs, 201 chars, 11 spans): mean=22.01 ms, p50=21.59 ms, p95=25.49 ms (45.4 docs/s)"
+  }
+}

@@ -1,0 +1,62 @@
+{
+  "flagship_6.93M_q8": {
+    "params": 6930923,
+    "size_bytes": 7020098,
+    "size_mb": 6.695,
+    "micro_f1": 0.9645928499431684,
+    "micro_precision": 0.9644894283141056,
+    "micro_recall": 0.9646962937542897,
+    "macro_f1": 0.9548201617869128,
+    "char_redaction_f1": 0.9896239735900856
+  },
+  "flagship_6.93M_q4_emb_q8_body": {
+    "params": 6930923,
+    "size_bytes": 5700402,
+    "size_mb": 5.436,
+    "micro_f1": 0.9524930451530067,
+    "micro_precision": 0.9503373473396532,
+    "micro_recall": 0.9546585449553878,
+    "macro_f1": 0.9378632556562639,
+    "char_redaction_f1": 0.9875784654013736
+  },
+  "flagship_6.93M_q4_all": {
+    "params": 6930923,
+    "size_bytes": 3924380,
+    "size_mb": 3.743,
+    "micro_f1": 0.43744152419834986,
+    "micro_precision": 0.4337156350143363,
+    "micro_recall": 0.44123198352779686,
+    "macro_f1": 0.41852436313873836,
+    "char_redaction_f1": 0.809913313385014
+  },
+  "lossless_9.06M_q8": {
+    "params": 9056107,
+    "size_bytes": 9144890,
+    "size_mb": 8.721,
+    "micro_f1": 0.967654986522911,
+    "micro_precision": 0.9651361269949645,
+    "micro_recall": 0.9701870281400137,
+    "macro_f1": 0.9565593155751445,
+    "char_redaction_f1": 0.9907917641722167
+  },
+  "lossless_9.06M_q4_emb_q8_body": {
+    "params": 9056107,
+    "size_bytes": 6891850,
+    "size_mb": 6.573,
+    "micro_f1": 0.9566962760505636,
+    "micro_precision": 0.9524659863945578,
+    "micro_recall": 0.9609643102264928,
+    "macro_f1": 0.9409821337785157,
+    "char_redaction_f1": 0.9888247007055239
+  },
+  "lossless_9.06M_q4_all": {
+    "params": 9056107,
+    "size_bytes": 5115828,
+    "size_mb": 4.879,
+    "micro_f1": 0.43831134340408356,
+    "micro_precision": 0.43422437381603873,
+    "micro_recall": 0.44247597803706246,
+    "macro_f1": 0.4195125929264147,
+    "char_redaction_f1": 0.8111918238449392
+  }
+}

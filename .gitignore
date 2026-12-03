@@ -1,0 +1,22 @@
+# Large dataset & upstream model downloads (reproducible via hf download)
+data/
+models/
+
+# Rust build artifacts & compiled local binary
+pii-redact/target/
+dist/pii-redact
+
+# Large intermediate BF16 / scratch artifacts (keep compact quantized models & JSON metrics)
+dist/model-bf16/
+dist/model-lossless-9m-bf16/
+artifacts/*.pt
+artifacts/*.jsonl
+artifacts/quant_*
+artifacts/tokenizer_pruned.json
+
+# Python caches
+__pycache__/
+*.pyc
+.pytest_cache/
+*.egg-info/
+.DS_Store
