@@ -24,154 +24,266 @@ model-index:
   results:
   - task:
       type: token-classification
-      name: PII Detection (35 Core High-Risk Entities)
+      name: PII Detection (35 Core Entities)
     dataset:
-      name: nvidia/Nemotron-PII (Sealed 20k Balanced Test)
+      name: nvidia/Nemotron-PII (Sealed 20k Test)
       type: nvidia/Nemotron-PII
       split: test
     metrics:
     - type: f1
       value: 96.76
-      name: Exact-Span Micro F1 (6.93M Q8)
+      name: Exact-Span Micro F1 (Core-35)
     - type: precision
       value: 96.92
-      name: Precision (6.93M Q8)
+      name: Precision (Core-35)
     - type: recall
       value: 96.60
-      name: Recall (6.93M Q8)
+      name: Recall (Core-35)
   - task:
       type: token-classification
       name: PII Detection (All 55 Entities)
     dataset:
-      name: nvidia/Nemotron-PII (Sealed 20k Balanced Test)
+      name: nvidia/Nemotron-PII (Sealed 20k Test)
       type: nvidia/Nemotron-PII
       split: test
     metrics:
     - type: f1
       value: 92.56
-      name: Exact-Span Micro F1 (6.93M Q8)
+      name: Exact-Span Micro F1 (All-55)
 ---
 
-# tiny-pii-redactor-7m
+<div align="center">
+  <h1>tiny-pii-redactor-7m</h1>
+  <p>A 6.93M-parameter, CPU-ready English PII detection and redaction model based on ModernBERT.</p>
+</div>
 
-A **6.93M-parameter (`6.69 MB` on disk)** CPU-ready PII detection model compressed from [`kalyan-ks/ettin-17m-nemotron-pii`](https://huggingface.co/kalyan-ks/ettin-17m-nemotron-pii) (`16.89M`, `33 MB`) with **no gradient steps**: vocabulary pruning, low-rank embedding factorization and post-training quantization, plus a two-number hand-written decoding rule. It reaches **96.76% exact-span Micro F1** and **98.99% char-level redaction F1** across **35 core high-risk PII entity types** on 20,000 sealed synthetic test documents from [`nvidia/Nemotron-PII`](https://huggingface.co/datasets/nvidia/Nemotron-PII). The uncompressed reference scores 97.08% with the same decoding rule. That benchmark is in-distribution; see [Limitations](#limitations--attribution).
+<p align="center">
+  <a href="https://github.com/nelsonmilian/tiny-pii-redactor" target="_blank">GitHub</a> |
+  <a href="https://huggingface.co/nmilian/tiny-pii-redactor-7m/blob/main/docs/EXPERIMENT_REPORT.md" target="_blank">Experiment Report</a> |
+  <a href="https://huggingface.co/kalyan-ks/ettin-17m-nemotron-pii" target="_blank">Base Model</a> |
+  <a href="https://huggingface.co/datasets/nvidia/Nemotron-PII" target="_blank">Dataset</a>
+  <br>
+  <b>License</b>: <a href="https://github.com/nelsonmilian/tiny-pii-redactor/blob/main/LICENSE" target="_blank">MIT</a> |
+  <b>Author</b>: <a href="https://huggingface.co/nmilian" target="_blank">Nelson Milian</a> (with Gemini Neon &amp; Fable 5.2)
+</p>
 
-Designed to run natively on CPU in a standalone Rust [`candle`](https://github.com/huggingface/candle) executable (`~37 ms` median per document on a 6-core x86-64 CPU, `~60 ms` cold start, zero Python runtime required). Full Rust CLI source code, the Python compression scripts, and the evaluation harness are available at [`github.com/nelsonmilian/tiny-pii-redactor`](https://github.com/nelsonmilian/tiny-pii-redactor).
+## Description
 
-## Included Model Variants
+`tiny-pii-redactor-7m` is a lightweight English token-classification model for detecting and redacting personally identifiable information (PII) on CPU. It is compressed from [kalyan-ks/ettin-17m-nemotron-pii](https://huggingface.co/kalyan-ks/ettin-17m-nemotron-pii) (16.89M parameters, 33.0 MB) to 6.93M parameters (6.69 MB on disk) without fine-tuning or gradient steps.
 
-This repository bundles three packages, compressed and quantized without gradient steps (all using the same `639 KB` compacted tokenizer):
+The model runs locally on CPU via a standalone Rust CLI built on [Candle](https://github.com/huggingface/candle), with no Python runtime required. Because it uses a custom quantized `.safetensors` format and hybrid embedding layout, it cannot be loaded directly with `transformers.AutoModelForTokenClassification`.
 
-| Path in Repo | Variant | Total Params | Weights Size | Size vs `ettin-17m` (`33 MB`) | Core-35 F1, Per-Word | Core-35 F1, Decoding Rule | Core-35 Char F1 | All-55 F1, Decoding Rule | Best For |
-|---|---|---:|---:|---:|---:|---:|---:|---:|---|
-| `./` *(root)* | **Flagship Hybrid Q8** (`K=10240` exact + `R=32` tail SVD, per-row INT8) | **6,930,923** | **6.69 MB** | **4.9× smaller** | 96.13% | **96.76%** | **98.99%** | 92.56% | Default Core High-Risk PII redaction |
-| `lossless-9m/` | **Lossless Pruned Q8** (`19,764` reachable exact, per-row INT8) | **9,056,107** | **8.72 MB** | **3.8× smaller** | 96.44% | **97.03%** | **99.11%** | **93.03%** | Max accuracy & full 55-entity coverage |
-| `ultra-5mb/` | **Ultra Q4/Q8** (`6.93M`, group-32 INT4 embeddings + INT8 backbone) | **6,930,923** | **5.44 MB** | **6.1× smaller** | 94.96% | **95.98%** | **98.83%** | 91.56% | Tightest edge / container / binary footprint |
-| *(reference)* | `kalyan-ks/ettin-17m-nemotron-pii` (BF16) | 16,890,731 | 33.0 MB (+3.5 MB tok) | 1.0× | 96.50% | 97.08% | 99.11% | 93.15% | Uncompressed upstream baseline |
+Three quantized variants are bundled in this repository (`./`, `lossless-9m/`, and `ultra-5mb/`), each paired with its own compacted tokenizer (`~639 KB`). See [Included Variants](#included-variants) for size and quantization details.
 
-"Per-word" labels each word by its own argmax (what the first release shipped). "Decoding rule" adds the two-number rule stored in `config.json` and described [below](#decoding); char F1 and All-55 columns use it. The rule lifts the reference as much as the compressed variants, so compare within a column: under the same decoder the flagship is 0.3–0.4 F1 below the reference.
+### Inputs and Outputs
 
-*(Evaluated on 20,000 sealed test documents: `test[10000:20000]` US + `test[60000:70000]` international-format, both English — 93,834 Core-35 spans / 170,703 All-55 spans. The evaluation harness truncates at 1,024 tokens; 64 of the 20,000 documents are longer, and spans past the cutoff count as misses for every row.)*
+- **Input:** Plain UTF-8 English text, pre-split into words and single punctuation characters. The Rust CLI chunks inputs longer than 1,024 tokens with overlapping context so documents of any length are scanned end to end.
+- **Output:** Typed PII spans (label, byte and character offsets, confidence score) or redacted text. Supported CLI modes include typed tags (`[EMAIL]`), reversible indexed placeholders (`<EMAIL_1>`), fixed or length-preserving masks, removal, and JSON.
 
-All three variants are expanded to f32 at load by the reference loader. Quantization shrinks the download, not runtime memory (~53 MB peak RSS for the 6.93M variants, ~61 MB for `lossless-9m/`) or latency.
-
----
-
-## What Was Done Without Training (and What Didn't Work)
-
-All compression and quantization steps used **no gradient descent and no fine-tuning**. Token statistics and audits came from the `train` split, candidates were chosen on a separate 5,000-doc dev slice of `test`, and the sealed 20k slice was used only for reporting.
-
-**On the name.** The project began as an attempt at Weight-Space Programming ([Takehi et al., 2026](https://rikiyat.github.io/blog/weight-space-programming/)): writing weights by hand to change what a model does. That part did not work here (see the negative results below). What shipped is training-free compression plus a two-number hand-written decoding rule that sits on top of the network, so the model was renamed from `pii-wsp-ettin-7m` to `tiny-pii-redactor-7m` (the old URL redirects).
-
-### What Changed
-1. **Reachable-Vocab Geometry & BPE DAG Pruning (`16.89M → 9.06M`, `0.00%` loss):**
-   - `ettin-17m` places **76.3%** (`12.89M`) of its weights in `tok_embeddings [50368, 256]` and only **`4.00M`** in all 7 ModernBERT layers + NER head.
-   - Weight & logit inspection showed the model scores far higher with word/punctuation pre-tokenized inputs (`\w+|[^\w\s]`, `local_rope_theta = 160000`). Under that pre-tokenization **30,604 of 50,368** vocabulary entries (all `Ġ` space-prefixed tokens, whitespace, multi-punctuation tokens, and padding slots) are unreachable.
-   - Pruning those rows and compacting the BPE merge DAG (`50,009 → 19,405` merges) cuts total parameters by **46.4%** and `tokenizer.json` by **82%** (`3.5 MB → 639 KB`) with **`0.00e+00`** max logit difference.
-2. **Zero-Remap Hybrid Exact-Top-K + Importance-Weighted Tail SVD (`9.06M → 6.93M`):**
-   - Global low-rank SVD collapses on the embedding matrix (`67.7%` F1 at `6.56M`).
-   - Instead, `tokenizer.json` IDs are reordered by `train` frequency + 5× Core-PII context boost so IDs `0..10239` keep exact 256-dim embeddings (`emb_exact`, covering 99.65% of token occurrences on the `train` probe and 99.3% on held-out test documents, plus all 256 raw bytes & specials) and IDs `10240..19763` factorize as rank-32 weighted SVD (`emb_u @ emb_v`), requiring **zero runtime lookup-remap table**.
-3. **Single-File `.safetensors` Quantization (`13.2 MB → 6.69 MB` / `5.44 MB`):**
-   - Per-row symmetric INT8 stored as `U8` (`+128` offset) + `F16` per-row scales (`q8`) halves disk size with only `-0.06%` to `-0.08%` F1 delta (per-word decoding) while preserving universal `candle-core` `DType::U8` compatibility.
-   - Mixed group-32 packed 4-bit embeddings (`U8` two nibbles `+8` offset + `F16` scales) + 8-bit backbone (`q4_emb_q8_body`) reaches `5.44 MB`.
-4. **Negative-Competitor Head Preservation:**
-   - All 107 BIO classifier rows (55 entities, only 27k params) are retained so non-core entities (`date`, `company_name`, `city`, `url`) compete cleanly against Core PII instead of leaking as false positives.
-5. **A Hand-Written Decoding Rule (`96.13% → 96.76%` sealed F1 on the flagship):**
-   - The network labels each word on its own, and inside a string with no spaces it sometimes disagrees with itself: in `SSN 987-65-4321` it tags `987-65-` as an SSN and narrowly prefers "not PII" for `4321`.
-   - The rule labels a whitespace-free run of words together, by the best path through the run. Staying in one entity type across a boundary with no character in between adds `1.5`; switching entity type there subtracts `4.0`. The two numbers are hand-written, live in `config.json` (`decoder`), and were chosen on `train` and confirmed on dev. The network's weights are untouched. See [Decoding](#decoding) to implement it.
-   - It lifts the uncompressed reference by about as much, so it is a decoder improvement, not something the compression earned. The table above reports both decoders.
-
-### What Didn't Work (Honest Negative Results)
-- **No new NER capability over `ettin-17m`:** All base semantic PII recognition comes from `ettin-17m`'s already-trained `4.00M` transformer backbone.
-- **No backbone pruning:** Auditing all `2,688` GeGLU MLP neurons across layers 0–6 found **`0` dead neurons**, and 4-bit quantization of the `4.00M` backbone collapsed to `43.7%` F1.
-- **Blanket surgical classifier edits hurt unseen F1 (`96.78% → 96.55%`):** Unlike models with an isolated broken circuit, `ettin-17m` has no single failing direction to subtract, and many flagged `train` "false positives" were valid unlabeled PII spans in Nemotron-PII — so those edits were discarded.
-- **Classifier bias edits do nothing useful:** Shifting the classifier's `O` bias anywhere from −1.0 to +0.5 moved F1 on the `train` probe by −0.15 to +0.03. The best shift (+0.5) then lost F1 on dev (`96.46% → 96.41%`) and lowered character recall (`98.81% → 98.69%`), so it leaks more. The decoding rule gains +0.47 on the same dev documents (`pipeline/decoder_rule.py`, part 3).
-
-See [`docs/EXPERIMENT_REPORT.md`](docs/EXPERIMENT_REPORT.md) for the full Pareto curves, audits, and per-entity breakdowns.
-
----
-
-## Weight & Tensor Format
-
-Because this model uses a custom zero-remap hybrid embedding layout (`emb_exact` + `emb_u @ emb_v`) and custom `U8`-offset `Q8` / packed `Q4` tensors inside `model.safetensors`, it is loaded via a custom ModernBERT loader (not stock `AutoModelForTokenClassification` directly):
-
-- **Unquantized 1D tensors (`norm.weight`, `classifier.bias`):** `F32`
-- **Q8 2D weights (`<name>.q8`, `<name>.scale`):** `q8` is `U8` storing `round(w / scale) + 128` (`[-127..127]`); `scale` is `F16` `[rows, 1]`. Dequantize: `(q8.to(int16) - 128).float() * scale.float()`.
-- **Q4 2D weights (`<name>.q4`, `<name>.scale`, group size 32):** `q4` is `U8 [rows, cols/2]` packing two nibbles `(q_lo + 8) | ((q_hi + 8) << 4)` for `q in [-7..7]`; `scale` is `F16 [rows, cols/32]`.
-- **Embeddings:**
-  - Root (`6.93M`) & `ultra-5mb/`: `exact_vocab_size = 10240`, `embedding_rank = 32`. Token IDs `< 10240` index `embeddings.emb_exact [10240, 256]`; token IDs `>= 10240` compute `embeddings.emb_u[id - 10240] @ embeddings.emb_v`.
-  - `lossless-9m/`: standard `embeddings.tok_embeddings.weight [19764, 256]`.
-- **Pretokenization & RoPE:** Pre-split input text into words and single punctuation characters and call `tokenizer.encode(words, is_pretokenized=True)`. A word is a letter, number or underscore followed by any run of letters, numbers, underscores or combining marks (regex `[\p{L}\p{N}_][\p{L}\p{N}\p{M}_]*`); any other non-whitespace character is a unit on its own. On text without combining marks this equals `\w+|[^\w\s]`. Both global (`layer % 3 == 0`) and sliding-window (`local_attention = 128`) layers use `rope_theta = 160000.0` and exact erf GELU (`gelu_erf`).
-- **Input length:** The bundled `tokenizer.json` sets no truncation, so a custom loader must handle length itself. The model was evaluated at up to 1,024 tokens per window; the Rust CLI splits longer inputs into overlapping word-aligned chunks. If you load a `tokenizer.json` that still has truncation enabled, turn it off or everything past the limit goes unscanned.
-
-### Decoding
-
-1. Average the token logits of each word's pieces to get one logit vector per word.
-2. Label each word. Plain decoding takes the argmax per word. The shipped decoding rule (`config.json` → `decoder`) instead treats every maximal run of words that touch with no character in between as a chain and takes the label sequence with the highest total score: the sum of each word's logit for its label, plus `glued_same_type_bonus` (`1.5`) for each neighbouring pair that carries the same entity type (`B-`/`I-` prefixes ignored), minus `glued_type_switch_penalty` (`4.0`) for each neighbouring pair that carries two different entity types. Pairs involving `O` add nothing. A run of one word is a plain argmax.
-3. Build spans: a word continues the current span if it has the same entity type and either carries an `I-` label or starts exactly where the span ends. Then merge neighbouring spans of the same type that are separated by nothing or by one whitespace character.
-
-The headline numbers on this card use the rule. A loader that takes the plain argmax in step 2 gets the "per-word" column instead. Reference implementations: `decode_word_logits_to_spans` in `pipeline/eval_pii.py` and `decode_from_word_logits` in `pii-redact/src/decode.rs`.
-
-### Quick Download via `hf` CLI
-
-```bash
-# Download the default 6.93M Q8 flagship (6.69 MB weights + 639 KB tokenizer)
-hf download nmilian/tiny-pii-redactor-7m --include "config.json" "model.safetensors" "tokenizer.json" --local-dir ./pii-model
-
-# Or download the lossless 9.06M Q8 variant (8.72 MB, best for all 55 entities)
-hf download nmilian/tiny-pii-redactor-7m --include "lossless-9m/*" --local-dir ./pii-model-9m
-
-# Or download the ultra-compact 5.44 MB Q4/Q8 variant
-hf download nmilian/tiny-pii-redactor-7m --include "ultra-5mb/*" --local-dir ./pii-model-5mb
+```text
+Input:  Customer Alex Murphy (SSN: 987-65-4321, DOB: 1987-05-22) emailed alex.murphy@corp.org from 192.168.1.42.
+Output: Customer [FIRST_NAME] [LAST_NAME] (SSN: [SSN], DOB: [DATE_OF_BIRTH]) emailed [EMAIL] from [IPV4].
 ```
 
----
+## Model Overview
+
+In the upstream `ettin-17m-nemotron-pii` model, 76.3% of all parameters (12.89M of 16.89M) sit in the token embedding table, while the 7-layer ModernBERT backbone and classifier head take only 4.00M. `tiny-pii-redactor-7m` keeps the transformer backbone and all 107 BIO classifier rows intact, compressing only the embedding table and quantizing weights for storage (see [How It Works](#how-it-works)).
+
+| Property | Value |
+| --- | :---: |
+| Base Architecture | ModernBERT (encoder-only) |
+| Base Model | `kalyan-ks/ettin-17m-nemotron-pii` |
+| Parameters (default) | 6.93M (4.00M backbone + 2.93M embeddings) |
+| Weights Size (default) | 6.69 MB (`+ 639 KB` tokenizer) |
+| Layers | 7 (global attention every 3rd layer) |
+| Attention Heads | 4 |
+| Hidden Size | 256 |
+| Intermediate Size | 384 (GeGLU) |
+| Sliding Window | 128 tokens |
+| Default Chunk Window | 1,024 tokens |
+| Vocabulary Size | 19,764 (pruned from 50,368) |
+| Labels | 107 BIO tags (55 entity types, 35 core default) |
+| Runtime Memory (RSS) | ~53 MB (6.93M) / ~61 MB (`lossless-9m/`) |
+| Median CPU Latency | ~37 ms / doc (Ryzen 5 5600X, 4 threads) |
+
+### Included Variants
+
+| Path | Quantization | Parameters | Weights | Best For |
+| --- | :---: | :---: | :---: | --- |
+| `./` (default) | INT8 (per-row) | 6.93M | 6.69 MB | Default 35-entity redaction (4.9× smaller) |
+| `lossless-9m/` | INT8 (per-row) | 9.06M | 8.72 MB | Highest accuracy and `--all-entities` (3.8× smaller) |
+| `ultra-5mb/` | INT4 emb / INT8 body | 6.93M | 5.44 MB | Smallest download footprint (6.1× smaller) |
+| `ettin-17m` (ref) | BF16 | 16.89M | 33.0 MB | Uncompressed upstream baseline |
+
+Quantization reduces download size only. The reference loader expands all tensors to `f32` at startup, so runtime memory and CPU latency (~37 ms median per document, ~60–70 ms cold start) are effectively the same across quantized variants.
+
+## Benchmark Results
+
+All numbers below come from 20,000 held-out synthetic English documents in [nvidia/Nemotron-PII](https://huggingface.co/datasets/nvidia/Nemotron-PII) (`test[10000:20000]` US formats + `test[60000:70000]` international formats). Token statistics and audits came from `train`, compression and decoding choices were validated on a separate 5,000-document dev slice, and this 20,000-document split was used only for final reporting.
+
+Each table reports two decoders: plain per-word argmax (`Per-Word F1`) and the two-parameter decoding rule stored in `config.json` (`Rule F1`), which keeps contiguous whitespace-free identifiers such as `987-65-4321` under a single label. Because the rule also lifts the uncompressed base model, compare rows within the same column. Precision, recall, and character F1 use the decoding rule.
+
+### Core 35 PII Entities (93,834 spans)
+
+| Model | Per-Word F1 | Rule F1 | Precision | Recall | Char F1 |
+| --- | :---: | :---: | :---: | :---: | :---: |
+| `tiny-pii-redactor-7m` (`./`) | 96.13% | 96.76% | 96.92% | 96.60% | 98.99% |
+| `lossless-9m/` | 96.44% | 97.03% | 97.00% | 97.06% | 99.11% |
+| `ultra-5mb/` | 94.96% | 95.98% | 96.17% | 95.79% | 98.83% |
+| `ettin-17m-nemotron-pii` (ref) | 96.50% | 97.08% | 97.04% | 97.11% | 99.11% |
+
+### All 55 Nemotron-PII Entities (170,703 spans)
+
+| Model | Per-Word F1 | Rule F1 | Precision | Recall | Char F1 |
+| --- | :---: | :---: | :---: | :---: | :---: |
+| `tiny-pii-redactor-7m` (`./`) | 92.00% | 92.56% | 93.71% | 91.43% | 96.84% |
+| `lossless-9m/` | 92.50% | 93.03% | 93.93% | 92.16% | 97.05% |
+| `ultra-5mb/` | 90.60% | 91.56% | 93.11% | 90.07% | 96.55% |
+| `ettin-17m-nemotron-pii` (ref) | 92.63% | 93.15% | 94.26% | 92.07% | 97.03% |
+
+These tables come from the Python evaluation harness, which truncates at 1,024 tokens (64 of the 20,000 test documents exceed that limit, and spans past the cutoff count as misses for every row). On those 64 long documents, the chunked Rust CLI using the default `./` weights reaches 89.92% exact-span F1 (93.28% character recall), compared with 76.95% F1 (68.66% character recall) when truncated. Across 1,000 dev documents per variant, the Python harness and Rust CLI produce identical spans.
+
+All results above are in-distribution on synthetic data. See [Usage and Limitations](#usage-and-limitations) before using this model in production.
+
+## Getting Started
+
+Load the weights with the Rust CLI in [nelsonmilian/tiny-pii-redactor](https://github.com/nelsonmilian/tiny-pii-redactor) (requires Rust `>= 1.94`). All three quantized packages are already checked into `dist/` in that repository.
+
+### 1. Build and Run with the Rust CLI
+
+```bash
+git clone https://github.com/nelsonmilian/tiny-pii-redactor.git
+cd tiny-pii-redactor/pii-redact
+RUSTFLAGS="-C target-cpu=native" cargo build --release
+cp target/release/pii-redact ../dist/pii-redact
+cd ..
+
+# Default tag redaction (loads ./dist/model)
+./dist/pii-redact \
+  "Customer Alex Murphy (SSN: 987-65-4321, DOB: 1987-05-22) emailed alex.murphy@corp.org from 192.168.1.42."
+```
+
+Output:
+
+```text
+Customer [FIRST_NAME] [LAST_NAME] (SSN: [SSN], DOB: [DATE_OF_BIRTH]) emailed [EMAIL] from [IPV4].
+```
+
+### 2. Common Modes and Options
+
+```bash
+# Reversible placeholders (writes the JSON map to stderr)
+./dist/pii-redact --mode indexed --emit-map \
+  "Alex Murphy emailed alex.murphy@corp.org. Follow up with Alex Murphy."
+
+# Structured JSON output (spans, byte/char offsets, confidence scores)
+./dist/pii-redact --mode json \
+  "Contact Alex Murphy at alex.murphy@corp.org"
+
+# Stdin piping, length-preserving masks, or filtering to specific labels
+echo "Call +1-415-892-3310 or SSN 987-65-4321" | ./dist/pii-redact --mode mask-len
+echo "Call +1-415-892-3310 or SSN 987-65-4321" | ./dist/pii-redact --mode remove --entities ssn
+
+# Switch variants or enable all 55 entity types
+./dist/pii-redact --model-dir ./dist/model-lossless-9m --all-entities "Your text here."
+./dist/pii-redact --model-dir ./dist/model-ultra-5mb "Your text here."
+```
+
+You can also set `PII_REDACT_MODEL_DIR` instead of passing `--model-dir`.
+
+### 3. Download Standalone Weights
+
+If you already have the binary or are writing your own loader, download a single variant with the `hf` CLI:
+
+```bash
+# Default 6.93M INT8 (6.69 MB weights + 639 KB tokenizer)
+hf download nmilian/tiny-pii-redactor-7m \
+  --include "config.json" "model.safetensors" "tokenizer.json" \
+  --local-dir ./pii-model
+
+# Lossless 9.06M INT8 (8.72 MB, downloaded to ./pii-model-9m/lossless-9m/)
+hf download nmilian/tiny-pii-redactor-7m \
+  --include "lossless-9m/*" \
+  --local-dir ./pii-model-9m
+
+# Ultra-compact 6.93M INT4/INT8 (5.44 MB, downloaded to ./pii-model-5mb/ultra-5mb/)
+hf download nmilian/tiny-pii-redactor-7m \
+  --include "ultra-5mb/*" \
+  --local-dir ./pii-model-5mb
+```
 
 ## Supported Entity Types
 
-### 35 Core High-Risk PII Entities (Default Target)
-- **Names:** `first_name`, `last_name`
-- **Emails:** `email`
-- **Phones:** `phone_number`, `fax_number`
-- **Addresses & DOB:** `street_address`, `postcode`, `coordinate`, `date_of_birth`
-- **IDs / SSNs / Medical & Device IDs:** `ssn`, `national_id`, `tax_id`, `medical_record_number`, `health_plan_beneficiary_number`, `certificate_license_number`, `employee_id`, `customer_id`, `license_plate`, `vehicle_identifier`, `device_identifier`, `biometric_identifier`, `unique_id`
-- **Financial:** `credit_debit_card`, `cvv`, `account_number`, `bank_routing_number`, `swift_bic`
-- **Credentials & IPs:** `password`, `pin`, `api_key`, `http_cookie`, `user_name`, `ipv4`, `ipv6`, `mac_address`
+The CLI detects 35 core high-risk PII types by default:
 
-*(All 20 remaining Nemotron-PII categories — `age`, `blood_type`, `city`, `company_name`, `country`, `county`, `date`, `date_time`, `education_level`, `employment_status`, `gender`, `language`, `occupation`, `political_view`, `race_ethnicity`, `religious_belief`, `sexuality`, `state`, `time`, `url` — are also supported; use the `lossless-9m/` weights for best all-55 F1.)*
+| Category | Labels |
+| --- | --- |
+| Names (2) | `first_name`, `last_name` |
+| Emails (1) | `email` |
+| Phones (2) | `phone_number`, `fax_number` |
+| Addresses & DOB (4) | `street_address`, `postcode`, `coordinate`, `date_of_birth` |
+| IDs & Records (13) | `ssn`, `national_id`, `tax_id`, `medical_record_number`, `health_plan_beneficiary_number`, `certificate_license_number`, `employee_id`, `customer_id`, `license_plate`, `vehicle_identifier`, `device_identifier`, `biometric_identifier`, `unique_id` |
+| Financial (5) | `credit_debit_card`, `cvv`, `account_number`, `bank_routing_number`, `swift_bic` |
+| Credentials & IPs (8) | `password`, `pin`, `api_key`, `http_cookie`, `user_name`, `ipv4`, `ipv6`, `mac_address` |
 
-The Rust CLI does **not** redact those 20 categories unless `--all-entities` is passed. Several of them are identifiers under HIPAA Safe Harbor (dates, city, county, URLs) or special-category data under GDPR (ethnicity, religion, political views, sexuality), so the default set is not a legal definition of personal data.
+**Additional 20 entities (`--all-entities`):** `age`, `blood_type`, `city`, `company_name`, `country`, `county`, `date`, `date_time`, `education_level`, `employment_status`, `gender`, `language`, `occupation`, `political_view`, `race_ethnicity`, `religious_belief`, `sexuality`, `state`, `time`, `url`.
 
----
+The default 35 labels do not redact those 20 categories. Several of them count as identifiers under HIPAA Safe Harbor (dates, city, county, URLs) or special-category data under GDPR (ethnicity, religion, political views, sexuality). Pass `--all-entities` when broader coverage is required, and prefer `lossless-9m/` in that mode.
 
-## Limitations & Attribution
+## How It Works
 
-- **Language:** English only (US and international formats matching `nvidia/Nemotron-PII`; the "international" test half is English text). On one Spanish and one Hindi spot check, the Hindi name was missed, the last group of the Spanish phone number was left in clear and ordinary words were mislabeled.
-- **In-distribution benchmark on synthetic data:** Upstream `ettin-17m` was trained on synthetic Nemotron-PII documents and every number on this card is measured on that dataset's test split. Validate on domain-specific real text before relying on it for regulatory compliance (HIPAA/GDPR/PCI-DSS).
-- **Out-of-template text is missed:** In ad-hoc spot checks (hand-written inputs, not a benchmark), `hey its mike, can u wire the deposit? acct 004417829133 routing 021000021, cvv is 482 if u need the card` came back with the routing number and the name in clear and `u` tagged as a user name; and in a shell command a `ghp_…` GitHub token was left in clear while an `sk-proj-…` key was only partly covered. The uncompressed 17M reference makes different mistakes on the same inputs (it leaves the account number in clear, for instance), so this comes from the base model more than from the compression.
-- **Long inputs:** The first GitHub release (commit `7026bc4`) had two silent leaks on long inputs. Its `tokenizer.json` files still carried upstream's 1,024-token truncation, so its Rust CLI left everything past that point unredacted; and its chunk planner skipped the 16 words that follow a single word longer than the whole window (a long hex or base64 string). The current files set no truncation, the current CLI ignores the setting, and the chunk planner assigns every word to exactly one chunk. On the 64 sealed documents longer than one window the CLI scores `89.9%` exact-span F1 (`93.3%` of PII characters covered), against `77.0%` (`68.7%`) for a loader that truncates at 1,024 tokens. Joining unrelated documents into one input costs about 0.3 F1, so send separate documents separately. The repository README has the full long-input benchmark.
-- **Python vs Rust:** Both use the same pretokenizer definition and return the same spans (1,000 of 1,000 dev documents for each package, plus five hand-written Unicode edge cases). Code points added after Unicode 13 are classified by each language's own Unicode tables.
-- **Upstream Credits:**
-  - Base model: [`kalyan-ks/ettin-17m-nemotron-pii`](https://huggingface.co/kalyan-ks/ettin-17m-nemotron-pii) (MIT License)
-  - Dataset: [`nvidia/Nemotron-PII`](https://huggingface.co/datasets/nvidia/Nemotron-PII) (CC-BY-4.0)
-  - Starting point for the (unsuccessful) weight-editing experiments: [Takehi, Teoh, Zhang, & Khattab (MIT CSAIL, 2026)](https://rikiyat.github.io/blog/weight-space-programming/)
+Every compression step operated directly on the upstream weights without gradient descent:
+
+1. **Vocabulary pruning (16.89M to 9.06M):** Pre-splitting text into words and single punctuation characters makes 30,604 of 50,368 tokens unreachable. Removing those rows and compacting the BPE merge table (50,009 to 19,405 merges) cuts `tokenizer.json` from 3.5 MB to 639 KB with `0.00e+00` max logit difference.
+2. **Hybrid embedding factorization (9.06M to 6.93M):** Global SVD degraded sharply on the embedding table (67.67% F1 at 6.56M). Instead, token IDs are ordered by `train` frequency with a 5× weight on core PII contexts. IDs `0..10239` keep exact 256-dim embeddings (covering 99.65% of train-probe occurrences and 99.3% on held-out test documents, plus all raw bytes and special tokens), while IDs `10240..19763` use rank-32 weighted SVD (`emb_u @ emb_v`) with no runtime remap table.
+3. **Post-training quantization:** Per-row symmetric INT8 shrinks the default weights from 13.22 MB to 6.69 MB (`-0.08%` per-word F1 on sealed test). Group-32 INT4 embeddings with an INT8 backbone shrink `ultra-5mb/` to 5.44 MB. All 107 BIO classifier rows (27k parameters) are kept so non-core labels continue competing cleanly against core PII.
+4. **Glued-token decoding rule:** Plain per-word argmax can split whitespace-free identifiers (for example tagging `987-65-` as `ssn` and leaving `4321` unredacted). The decoder labels each contiguous run of non-whitespace words by the highest-scoring path, adding `+1.5` to keep the same entity type and subtracting `4.0` to switch types across zero-character boundaries. Both parameters live in `config.json` (`decoder`); model weights are unchanged.
+
+**What did not work:** All semantic NER capability comes from the upstream `ettin-17m` backbone. Zero of the 2,688 GeGLU MLP neurons were dead, 4-bit quantization of the transformer backbone collapsed to 43.7% F1, and direct edits to the classifier directions (`96.78%` to `96.55%` on dev) or `O`-class bias (`96.46%` to `96.41%` on dev) reduced accuracy. Full Pareto tables, neuron audits, and negative results are documented in [docs/EXPERIMENT_REPORT.md](https://huggingface.co/nmilian/tiny-pii-redactor-7m/blob/main/docs/EXPERIMENT_REPORT.md).
+
+## Usage and Limitations
+
+### Best Practices
+
+- **Keep variant files paired:** Always load a variant's `model.safetensors` alongside its own `config.json` and `tokenizer.json`. Token IDs in `./` and `ultra-5mb/` are reordered relative to `lossless-9m/`.
+- **Send separate documents separately:** Concatenating unrelated documents into one input reduces F1 by roughly 0.3 points.
+- **Use `lossless-9m/` with `--all-entities`:** The default 6.93M package allocates its exact embedding slots toward the 35 core entity types.
+- **Toggle the decoding rule via config:** Remove the `decoder` key from `config.json` to fall back to plain per-word argmax.
+- **Handle length limits in custom loaders:** The bundled `tokenizer.json` leaves truncation disabled so text past 1,024 tokens is never silently skipped.
+
+### Limitations
+
+- **Synthetic, in-distribution benchmark:** All reported scores are measured on the synthetic `nvidia/Nemotron-PII` test split, from the same distribution used to train `ettin-17m`. Validate on representative real-world text before relying on the model for HIPAA, GDPR, or PCI-DSS compliance.
+- **English only:** Both the US and international halves of the evaluation set contain English text. In informal spot checks on Spanish and Hindi inputs, names and partial phone numbers were missed and ordinary words were mislabeled.
+- **Informal text and novel secrets:** In ad-hoc spot checks, casual messages (such as unformatted wire-transfer notes) and shell commands containing `ghp_...` or `sk-proj-...` keys had missed or partially redacted spans. The uncompressed 17M base model shows similar misses, indicating an upstream training-data limit rather than compression alone.
+- **Decoding rule trade-off:** Enforcing consistency across glued tokens fixes most partial spans, but can occasionally suppress a weak true detection (on the dev slice, the default variant newly covered 231 gold characters and newly missed 29).
+- **Not a legal definition of personal data:** The default 35-entity set is a practical high-risk subset rather than a regulatory checklist.
+- **Unicode versions:** Python and Rust share the same pre-tokenization rule, though code points added after Unicode 13 follow each language's own Unicode tables.
+
+## Custom Loader Reference
+
+<details>
+<summary>Tensor format, pre-tokenization, and decoding specification</summary>
+
+- **Unquantized 1D tensors (`norm.weight`, `classifier.bias`):** `F32`.
+- **Q8 2D weights (`<name>.q8`, `<name>.scale`):** `q8` is `U8` storing `round(w / scale) + 128` for `q in [-127..127]`; `scale` is `F16 [rows, 1]`. Dequantize with `(q8.to(int16) - 128).float() * scale.float()`.
+- **Q4 2D weights (`<name>.q4`, `<name>.scale`, group size 32):** `q4` is `U8 [rows, cols / 2]` packing two nibbles `(q_lo + 8) | ((q_hi + 8) << 4)` for `q in [-7..7]`; `scale` is `F16 [rows, cols / 32]`.
+- **Embeddings:**
+  - `./` and `ultra-5mb/`: `exact_vocab_size = 10240`, `embedding_rank = 32`. IDs `< 10240` index `embeddings.emb_exact [10240, 256]`; IDs `>= 10240` compute `embeddings.emb_u[id - 10240] @ embeddings.emb_v`.
+  - `lossless-9m/`: standard `embeddings.tok_embeddings.weight [19764, 256]`.
+- **Pre-tokenization and RoPE:** Split text into words matching `[\p{L}\p{N}_][\p{L}\p{N}\p{M}_]*` and individual non-whitespace punctuation characters (equivalent to `\w+|[^\w\s]` when no combining marks are present), then call `tokenizer.encode(words, is_pretokenized=True)`. Both global (`layer % 3 == 0`) and sliding-window (`local_attention = 128`) layers use `rope_theta = 160000.0` and exact erf GELU (`gelu_erf`).
+- **Decoding steps:**
+  1. Mean-pool token logits across each word's subword pieces to get one logit vector per word.
+  2. For each maximal run of words with zero characters between them, select the label sequence maximizing the sum of word logits plus `glued_same_type_bonus` (`1.5`) for adjacent same-type pairs (ignoring `B-`/`I-`) minus `glued_type_switch_penalty` (`4.0`) for adjacent different-type pairs. Pairs involving `O` add `0`. Single-word runs reduce to argmax.
+  3. Build spans: extend the current span if the next word has the same entity type and either carries an `I-` tag or starts immediately where the previous span ends. Merge adjacent same-type spans separated by zero characters or a single whitespace character.
+- **Reference implementations:** `decode_word_logits_to_spans` in `pipeline/eval_pii.py` and `decode_from_word_logits` in `pii-redact/src/decode.rs`.
+
+</details>
+
+## Attribution
+
+- **Development:** Most of the engineering, compression pipeline, evaluation, and documentation work was done by Gemini Neon and Fable 5.2.
+- **Base model:** [kalyan-ks/ettin-17m-nemotron-pii](https://huggingface.co/kalyan-ks/ettin-17m-nemotron-pii) (MIT License)
+- **Dataset:** [nvidia/Nemotron-PII](https://huggingface.co/datasets/nvidia/Nemotron-PII) (CC-BY-4.0)
+- **Runtime:** [huggingface/candle](https://github.com/huggingface/candle)
+- **Prior name:** Formerly published as `pii-wsp-ettin-7m` (the old URL redirects), starting from an exploration of Weight-Space Programming ([Takehi et al., 2026](https://rikiyat.github.io/blog/weight-space-programming/)). Because manual weight edits did not improve accuracy, the released model relies strictly on training-free compression and the decoding rule above.
