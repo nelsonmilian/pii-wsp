@@ -45,7 +45,7 @@ struct Args {
     text: Option<String>,
 
     /// Path to model directory containing config.json, model.safetensors, tokenizer.json
-    #[arg(short, long, env = "PII_WSP_MODEL_DIR")]
+    #[arg(short, long, env = "PII_REDACT_MODEL_DIR")]
     model_dir: Option<PathBuf>,
 
     /// Redaction / output mode
@@ -132,7 +132,7 @@ fn resolve_model_dir(explicit: Option<PathBuf>) -> Result<PathBuf> {
         }
     }
     anyhow::bail!(
-        "Could not locate model directory. Pass --model-dir <PATH> or set PII_WSP_MODEL_DIR."
+        "Could not locate model directory. Pass --model-dir <PATH> or set PII_REDACT_MODEL_DIR."
     )
 }
 

@@ -97,7 +97,7 @@ class ModernBertPiiConfig:
 
     def to_dict(self) -> dict:
         return {
-            "model_type": "modernbert_pii_wsp",
+            "model_type": "modernbert_pii",
             "vocab_size": self.vocab_size,
             "hidden_size": self.hidden_size,
             "num_hidden_layers": self.num_hidden_layers,
@@ -408,7 +408,7 @@ class ModernBertPiiModel(nn.Module):
         assert not missing and not unexpected, f"Mismatch: missing={missing}, unexpected={unexpected}"
         return model
 
-    def save_wsp(self, out_dir: str | Path, dtype: torch.dtype = torch.float32) -> None:
+    def save_package(self, out_dir: str | Path, dtype: torch.dtype = torch.float32) -> None:
         out_dir = Path(out_dir)
         out_dir.mkdir(parents=True, exist_ok=True)
         with open(out_dir / "config.json", "w") as f:
@@ -422,7 +422,7 @@ class ModernBertPiiModel(nn.Module):
         save_file(tensors, str(out_dir / "model.safetensors"))
 
     @classmethod
-    def load_wsp(
+    def load_package(
         cls, model_dir: str | Path, dtype: torch.dtype = torch.float32
     ) -> "ModernBertPiiModel":
         model_dir = Path(model_dir)

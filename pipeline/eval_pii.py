@@ -31,8 +31,8 @@ import pyarrow.parquet as pq
 import torch
 from tokenizers import Tokenizer
 
-from wsp.modernbert import ModernBertPiiModel
-from wsp.schema import CORE_PII_SET
+from pipeline.modernbert import ModernBertPiiModel
+from pipeline.schema import CORE_PII_SET
 
 
 def _combining_mark_class() -> str:
@@ -56,7 +56,7 @@ def _combining_mark_class() -> str:
 # underscores or combining marks, so a decomposed accent ("e" + U+0301) stays inside its
 # word and the tokenizer's NFC normalizer can compose it. Any other non-whitespace character
 # is a unit on its own. On text without combining marks this is exactly `\w+|[^\w\s]`.
-# `wsp/verify_rust_parity.py` checks the two implementations against each other on every
+# `pipeline/verify_rust_parity.py` checks the two implementations against each other on every
 # Unicode scalar value.
 WORD_PUNCT_RE = re.compile(rf"\w[\w{_combining_mark_class()}]*|[^\w\s]")
 
@@ -75,7 +75,7 @@ def pretokenize_word_punct(text: str) -> List[Tuple[int, int, str]]:
 
 
 # Hand-written decoding rule shipped in every package's config.json under "decoder".
-# `wsp/decoder_rule.py` shows how the two numbers were chosen (train probe) and checked (dev).
+# `pipeline/decoder_rule.py` shows how the two numbers were chosen (train probe) and checked (dev).
 DECODER_RULE = {"glued_same_type_bonus": 1.5, "glued_type_switch_penalty": 4.0}
 
 

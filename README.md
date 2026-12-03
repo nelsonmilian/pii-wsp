@@ -1,10 +1,10 @@
-# pii-wsp: Sub-10M PII Redactor, Compressed Without Training (Rust / Candle CPU)
+# tiny-pii-redactor: Sub-10M PII Redactor, Compressed Without Training (Rust / Candle CPU)
 
 A standalone, zero-Python Rust CPU executable (`pii-redact`, ~7.3 MB) built on Hugging Face's [Candle](https://github.com/huggingface/candle) (`0.11.1`) that detects and removes/replaces **35 core high-risk PII entity types** at **96.8% exact-span F1 (99.0% char-level redaction F1) on held-out synthetic [`nvidia/Nemotron-PII`](https://huggingface.co/datasets/nvidia/Nemotron-PII) test documents**, using **6.93M parameters (`6.69 MB` on disk)**. It is compressed from `kalyan-ks/ettin-17m-nemotron-pii` (`16.89M`, `33 MB`) with **no gradient steps**: vocabulary pruning, low-rank embedding factorization and post-training quantization, plus a two-number hand-written decoding rule. The project started as an attempt at Weight-Space Programming ([Takehi et al., 2026](https://rikiyat.github.io/blog/weight-space-programming/)); the weight edits did not improve the model, so it no longer uses that label ([details](#what-was-done-without-training-and-what-didnt-work)).
 
 > The benchmark is in-distribution, the model is English-only, and the default entity set is narrower than HIPAA or GDPR definitions of personal data. Read [Limitations](#limitations) before relying on this for compliance.
 
-- **Hugging Face Model Hub:** [`nmilian/pii-wsp-ettin-7m`](https://huggingface.co/nmilian/pii-wsp-ettin-7m) (`6.93M Q8` flagship + `lossless-9m/` + `ultra-5mb/`)
+- **Hugging Face Model Hub:** [`nmilian/tiny-pii-redactor-7m`](https://huggingface.co/nmilian/tiny-pii-redactor-7m) (`6.93M Q8` flagship + `lossless-9m/` + `ultra-5mb/`)
 - **Full Experiment Report:** [docs/EXPERIMENT_REPORT.md](docs/EXPERIMENT_REPORT.md) (methodology, mechanistic audits, Pareto curves, quantization study, and honest negative results)
 
 ---
@@ -23,8 +23,8 @@ Evaluated on `test[10000:20000]` (10k US) + `test[60000:70000]` (10k internation
 
 - **Two decoders.** "Per-word decoding" labels each word by its own argmax; it is what the first release shipped, and that column equals the first release's published numbers. "Decoding rule" adds the two-number hand-written rule described [below](#what-was-done-without-training-and-what-didnt-work), which every package now ships with. Precision, recall, macro F1 and char F1 are with the rule.
 - **Compare like with like.** The rule lifts the uncompressed reference as much as the compressed packages (`96.50% → 97.08%`). Under the same decoder the flagship is 0.3–0.4 F1 below the reference (`96.76%` vs `97.08%` with the rule, `96.13%` vs `96.50%` without). That gap is what compression costs.
-- **Accuracy columns come from the Python harness** (`wsp/eval_pii.py`), which truncates at 1,024 tokens. 64 of the 20,000 sealed documents are longer; gold spans past the cutoff count as misses for every row, including the reference. The Rust binary chunks long inputs instead of truncating (see [Long Inputs](#long-inputs)).
-- **Python-vs-Rust parity:** the harness and the binary return identical spans on 1,000 of 1,000 dev documents for each of the three packages, and the two pretokenizers agree on every assigned Unicode code point (`wsp/verify_rust_parity.py`). Logits agree to `max_abs_logit_diff ≤ 6.77e-05` with `100.00%` argmax agreement on the two test strings in `wsp/verify_quantized_final.py` (83 and 407 tokens).
+- **Accuracy columns come from the Python harness** (`pipeline/eval_pii.py`), which truncates at 1,024 tokens. 64 of the 20,000 sealed documents are longer; gold spans past the cutoff count as misses for every row, including the reference. The Rust binary chunks long inputs instead of truncating (see [Long Inputs](#long-inputs)).
+- **Python-vs-Rust parity:** the harness and the binary return identical spans on 1,000 of 1,000 dev documents for each of the three packages, and the two pretokenizers agree on every assigned Unicode code point (`pipeline/verify_rust_parity.py`). Logits agree to `max_abs_logit_diff ≤ 6.77e-05` with `100.00%` argmax agreement on the two test strings in `pipeline/verify_quantized_final.py` (83 and 407 tokens).
 - **CPU latency (AMD Ryzen 5 5600X, AVX2/FMA):** ~55–70 ms cold start (file read + dequantize to f32), ~10–25 ms on short (~200-char) strings, **37.1 ms median** (~22 docs/s) on full Nemotron-PII documents (~865 chars avg). The decoding rule accounts for about 0.8 ms of that per document (under 2%; same binary and package with the rule on and off).
 - **Quantization is a storage format.** Q8/Q4 tensors are expanded to f32 at load, so they shrink the download, not the runtime: peak RSS is ~53 MB for the flagship whether it is stored as Q8, Q4/Q8 or BF16 (~61 MB for the 9.06M package), and latency is the same across packages.
 
@@ -45,7 +45,7 @@ Macro and char columns are with the decoding rule. Per-word deltas against the p
 
 ## What Was Done Without Training (and What Didn't Work)
 
-> **On the name.** This project began as an attempt at Weight-Space Programming ([Takehi et al., 2026](https://rikiyat.github.io/blog/weight-space-programming/)): reading a model's weights and writing new ones by hand to change what it does. That part did not work here. Direct edits to the network's classifier weights and bias either did nothing or cost accuracy (see the negative results below). What shipped is training-free compression, plus a two-number hand-written decoding rule that sits on top of the network and does not touch its weights. Neither is weight-space programming, so the project no longer describes itself that way. `wsp` survives in the repository, Python package and Hub names because renaming them would break links.
+> **On the name.** This project began as an attempt at Weight-Space Programming ([Takehi et al., 2026](https://rikiyat.github.io/blog/weight-space-programming/)): reading a model's weights and writing new ones by hand to change what it does. That part did not work here. Direct edits to the network's classifier weights and bias either did nothing or cost accuracy (see the negative results below). What shipped is training-free compression, plus a two-number hand-written decoding rule that sits on top of the network and does not touch its weights. Neither is weight-space programming, so the project was renamed from `pii-wsp` to `tiny-pii-redactor` (GitHub and the Hub redirect the old URLs). Two names changed with it: the Python folder `wsp/` is now `pipeline/`, and the CLI's `PII_WSP_MODEL_DIR` environment variable is now `PII_REDACT_MODEL_DIR`.
 
 ### What Was Added (No Gradient Steps)
 1. **Structural Weight & Tokenization Audit (`16.89M → 9.06M`, `0.00%` loss):**
@@ -64,14 +64,14 @@ Macro and char columns are with the decoding rule. Per-word deltas against the p
 5. **A Hand-Written Decoding Rule (`96.13% → 96.76%` sealed F1 on the flagship):**
    - The network labels each word on its own, and inside a string with no spaces it sometimes disagrees with itself. In `SSN 987-65-4321` it tags `987-65-` as an SSN and narrowly prefers "not PII" for `4321` (0.54 to 0.45), so the first release printed `[SSN]4321`.
    - The rule labels a whitespace-free run of words together, by the best path through the run (Viterbi). Staying in one entity type across a boundary with no character in between adds `1.5` to the path's score, and switching entity type there subtracts `4.0`. Everything else scores 0, so words separated by whitespace are still labelled independently.
-   - The two numbers are written by hand and stored in each package's `config.json` (`decoder`). They were picked from a 35-point grid on 5,000 `train` documents and confirmed on the dev slice (`wsp/decoder_rule.py`). The network's weights are untouched; a package without the `decoder` key decodes word by word as before.
+   - The two numbers are written by hand and stored in each package's `config.json` (`decoder`). They were picked from a 35-point grid on 5,000 `train` documents and confirmed on the dev slice (`pipeline/decoder_rule.py`). The network's weights are untouched; a package without the `decoder` key decodes word by word as before.
    - The same rule lifts the uncompressed reference by about as much, so it is a decoder improvement and not something the compression earned. The tables report the reference both ways.
 
 ### What Did *Not* Work (Honest Negative Results)
 - **No new NER capability beyond `ettin-17m`:** Core semantic PII detection comes from `ettin-17m`'s pretrained + fine-tuned `4.00M` 7-layer ModernBERT backbone.
 - **No backbone pruning:** Auditing all `2,688` GeGLU MLP neurons found **`0` dead neurons**, and 4-bit backbone quantization collapsed to `43.7%` F1.
 - **Surgical classifier-direction edits were rejected:** Contrastive nudges `W[c] += α * norm(mean(h_FN_c) - mean(h_FP_c))` slightly hurt unseen F1 (`96.78% → 96.55%`) because no isolated broken circuit existed and many flagged `train` "FPs" were valid unlabeled synthetic PII spans.
-- **Classifier bias edits do nothing useful:** Shifting the classifier's `O` bias anywhere from −1.0 to +0.5 moved F1 on the `train` probe by −0.15 to +0.03. The best shift (+0.5) then lost F1 on dev (`96.46% → 96.41%`) and lowered character recall (`98.81% → 98.69%`), so it leaks more. The decoding rule gains +0.47 on the same dev documents (`wsp/decoder_rule.py`, part 3).
+- **Classifier bias edits do nothing useful:** Shifting the classifier's `O` bias anywhere from −1.0 to +0.5 moved F1 on the `train` probe by −0.15 to +0.03. The best shift (+0.5) then lost F1 on dev (`96.46% → 96.41%`) and lowered character recall (`98.81% → 98.69%`), so it leaks more. The decoding rule gains +0.47 on the same dev documents (`pipeline/decoder_rule.py`, part 3).
 - **A transition table fitted to label statistics was not shipped:** Estimating the same kind of transition scores from `train` label counts scored about 0.1 F1 higher than the hand-written rule on dev, but it encodes Nemotron-specific label sequences, and on a hand-written card number it suppressed weak detections that the rule kept. (Measured during exploration; that script is not in this repository.)
 
 ---
@@ -144,7 +144,7 @@ Inputs longer than `--max-length` tokens (default 1,024) are split into overlapp
 ├── README.md
 ├── docs/
 │   ├── EXPERIMENT_REPORT.md        # Full study: Pareto tables, audits, decoding rule, negative results
-│   └── HF_MODEL_CARD.md            # Hugging Face Hub model card for nmilian/pii-wsp-ettin-7m
+│   └── HF_MODEL_CARD.md            # Hugging Face Hub model card for nmilian/tiny-pii-redactor-7m
 ├── dist/
 │   ├── model/                      # Flagship 6.93M Q8 (6.69 MB weights + 639 KB tokenizer)
 │   ├── model-lossless-9m/          # Lossless 9.06M Q8 (8.72 MB weights + 639 KB tokenizer)
@@ -163,15 +163,15 @@ Inputs longer than `--max-length` tokens (default 1,024) are split into overlapp
 ├── scripts/
 │   ├── reproduce.sh                # Rebuilds every package and every published number, in order
 │   └── publish_hf.sh               # Uploads the three packages and the docs to the Hub
-├── wsp/                            # Training-free compression and evaluation pipeline (Python)
+├── pipeline/                       # Training-free compression and evaluation pipeline (Python)
 │   ├── schema.py                   # 35 Core High-Risk vs 20 Non-Core entity split
 │   ├── modernbert.py               # Standalone PyTorch ModernBERT (bit-exact to HF & Rust)
 │   ├── eval_pii.py                 # Pretokenizer, decoder, strict span-level + char-level evaluation harness
 │   ├── compress_analyze.py         # Reachable-vocab DAG pruning + global vs hybrid SVD Pareto sweep
 │   ├── audit_weights.py            # Classifier geometry, GeGLU neuron activity & confusion audit
-│   ├── wsp_optimize.py             # Layer-0 metric SVD + surgical classifier edit experiments (negative results)
-│   ├── export_wsp_models.py        # Zero-remap tokenizer reordering & BF16 export
-│   ├── quantize_wsp.py             # Q8 / Q4 quantization sweep, then the three shipped packages
+│   ├── weight_edit_experiments.py  # Layer-0 metric SVD + surgical classifier edit experiments (negative results)
+│   ├── export_models.py            # Zero-remap tokenizer reordering & BF16 export
+│   ├── quantize.py                 # Q8 / Q4 quantization sweep, then the three shipped packages
 │   ├── decoder_rule.py             # How the decoding rule's two numbers were chosen and checked
 │   ├── verify_rust_parity.py       # Python vs Rust: pretokenizer on every Unicode scalar, spans on dev
 │   ├── verify_quantized_final.py   # Logit parity, sealed 20k for the shipped packages, Rust 1k benchmark
@@ -198,7 +198,7 @@ A full run takes about 75 minutes on one RTX 3090 and a Ryzen 5 5600X. It rebuil
 
 ## Long Inputs
 
-The accuracy tables come from the Python harness, which truncates at 1,024 tokens. The binary does not truncate: it splits a long input into word-aligned chunks that fill the window, re-reads 16 words before each chunk as context, and leaves each chunk's last 16 words to the next one. Every word is labelled by exactly one chunk. `wsp/eval_long_docs.py` measures what that costs with the flagship package on the sealed rows:
+The accuracy tables come from the Python harness, which truncates at 1,024 tokens. The binary does not truncate: it splits a long input into word-aligned chunks that fill the window, re-reads 16 words before each chunk as context, and leaves each chunk's last 16 words to the next one. Every word is labelled by exactly one chunk. `pipeline/eval_long_docs.py` measures what that costs with the flagship package on the sealed rows:
 
 | Input Set | How It Was Run | Exact-Span F1 | Recall | Char Recall | TP / FP / FN |
 |---|---|---:|---:|---:|---:|

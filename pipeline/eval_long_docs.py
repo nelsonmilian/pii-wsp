@@ -31,11 +31,11 @@ from typing import List, Tuple
 
 import torch
 
-from wsp.eval_pii import evaluate_model, load_nemotron_rows, predict_spans, pretokenize_word_punct
-from wsp.final_eval_and_bench import eval_rust_binary_on_subset
-from wsp.schema import CORE_PII_SET
-from wsp.verify_quantized_final import load_quantized_in_python
-from wsp.verify_rust_parity import rust_spans
+from pipeline.eval_pii import evaluate_model, load_nemotron_rows, predict_spans, pretokenize_word_punct
+from pipeline.final_eval_and_bench import eval_rust_binary_on_subset
+from pipeline.schema import CORE_PII_SET
+from pipeline.verify_quantized_final import load_quantized_in_python
+from pipeline.verify_rust_parity import rust_spans
 
 WINDOW = 1024
 SINGLE_WINDOW = 8192  # longer than every input scored here

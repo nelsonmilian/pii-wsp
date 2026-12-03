@@ -30,15 +30,15 @@ import pyarrow.parquet as pq
 import torch
 from tokenizers import Tokenizer
 
-from wsp.eval_pii import (
+from pipeline.eval_pii import (
     WORD_PUNCT_RE,
     evaluate_model,
     load_nemotron_rows,
     pretokenize_word_punct,
     print_summary,
 )
-from wsp.modernbert import ModernBertPiiConfig, ModernBertPiiModel
-from wsp.schema import CORE_PII_SET
+from pipeline.modernbert import ModernBertPiiConfig, ModernBertPiiModel
+from pipeline.schema import CORE_PII_SET
 
 
 def bytes_to_unicode() -> Dict[int, str]:

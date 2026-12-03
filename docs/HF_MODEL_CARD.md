@@ -20,7 +20,7 @@ tags:
 - cpu
 - quantized
 model-index:
-- name: pii-wsp-ettin-7m
+- name: tiny-pii-redactor-7m
   results:
   - task:
       type: token-classification
@@ -52,11 +52,11 @@ model-index:
       name: Exact-Span Micro F1 (6.93M Q8)
 ---
 
-# pii-wsp-ettin-7m
+# tiny-pii-redactor-7m
 
 A **6.93M-parameter (`6.69 MB` on disk)** CPU-ready PII detection model compressed from [`kalyan-ks/ettin-17m-nemotron-pii`](https://huggingface.co/kalyan-ks/ettin-17m-nemotron-pii) (`16.89M`, `33 MB`) with **no gradient steps**: vocabulary pruning, low-rank embedding factorization and post-training quantization, plus a two-number hand-written decoding rule. It reaches **96.76% exact-span Micro F1** and **98.99% char-level redaction F1** across **35 core high-risk PII entity types** on 20,000 sealed synthetic test documents from [`nvidia/Nemotron-PII`](https://huggingface.co/datasets/nvidia/Nemotron-PII). The uncompressed reference scores 97.08% with the same decoding rule. That benchmark is in-distribution; see [Limitations](#limitations--attribution).
 
-Designed to run natively on CPU in a standalone Rust [`candle`](https://github.com/huggingface/candle) executable (`~37 ms` median per document on a 6-core x86-64 CPU, `~60 ms` cold start, zero Python runtime required). Full Rust CLI source code, the Python compression scripts, and the evaluation harness are available at [`github.com/nelsonmilian/pii-wsp`](https://github.com/nelsonmilian/pii-wsp).
+Designed to run natively on CPU in a standalone Rust [`candle`](https://github.com/huggingface/candle) executable (`~37 ms` median per document on a 6-core x86-64 CPU, `~60 ms` cold start, zero Python runtime required). Full Rust CLI source code, the Python compression scripts, and the evaluation harness are available at [`github.com/nelsonmilian/tiny-pii-redactor`](https://github.com/nelsonmilian/tiny-pii-redactor).
 
 ## Included Model Variants
 
@@ -81,7 +81,7 @@ All three variants are expanded to f32 at load by the reference loader. Quantiza
 
 All compression and quantization steps used **no gradient descent and no fine-tuning**. Token statistics and audits came from the `train` split, candidates were chosen on a separate 5,000-doc dev slice of `test`, and the sealed 20k slice was used only for reporting.
 
-**On the name.** The project began as an attempt at Weight-Space Programming ([Takehi et al., 2026](https://rikiyat.github.io/blog/weight-space-programming/)): writing weights by hand to change what a model does. That part did not work here (see the negative results below). What shipped is training-free compression plus a two-number hand-written decoding rule that sits on top of the network, so this card no longer describes the model as weight-space programmed. `wsp` survives only in the repository names.
+**On the name.** The project began as an attempt at Weight-Space Programming ([Takehi et al., 2026](https://rikiyat.github.io/blog/weight-space-programming/)): writing weights by hand to change what a model does. That part did not work here (see the negative results below). What shipped is training-free compression plus a two-number hand-written decoding rule that sits on top of the network, so the model was renamed from `pii-wsp-ettin-7m` to `tiny-pii-redactor-7m` (the old URL redirects).
 
 ### What Changed
 1. **Reachable-Vocab Geometry & BPE DAG Pruning (`16.89M → 9.06M`, `0.00%` loss):**
@@ -105,7 +105,7 @@ All compression and quantization steps used **no gradient descent and no fine-tu
 - **No new NER capability over `ettin-17m`:** All base semantic PII recognition comes from `ettin-17m`'s already-trained `4.00M` transformer backbone.
 - **No backbone pruning:** Auditing all `2,688` GeGLU MLP neurons across layers 0–6 found **`0` dead neurons**, and 4-bit quantization of the `4.00M` backbone collapsed to `43.7%` F1.
 - **Blanket surgical classifier edits hurt unseen F1 (`96.78% → 96.55%`):** Unlike models with an isolated broken circuit, `ettin-17m` has no single failing direction to subtract, and many flagged `train` "false positives" were valid unlabeled PII spans in Nemotron-PII — so those edits were discarded.
-- **Classifier bias edits do nothing useful:** Shifting the classifier's `O` bias anywhere from −1.0 to +0.5 moved F1 on the `train` probe by −0.15 to +0.03. The best shift (+0.5) then lost F1 on dev (`96.46% → 96.41%`) and lowered character recall (`98.81% → 98.69%`), so it leaks more. The decoding rule gains +0.47 on the same dev documents (`wsp/decoder_rule.py`, part 3).
+- **Classifier bias edits do nothing useful:** Shifting the classifier's `O` bias anywhere from −1.0 to +0.5 moved F1 on the `train` probe by −0.15 to +0.03. The best shift (+0.5) then lost F1 on dev (`96.46% → 96.41%`) and lowered character recall (`98.81% → 98.69%`), so it leaks more. The decoding rule gains +0.47 on the same dev documents (`pipeline/decoder_rule.py`, part 3).
 
 See [`docs/EXPERIMENT_REPORT.md`](docs/EXPERIMENT_REPORT.md) for the full Pareto curves, audits, and per-entity breakdowns.
 
@@ -130,19 +130,19 @@ Because this model uses a custom zero-remap hybrid embedding layout (`emb_exact`
 2. Label each word. Plain decoding takes the argmax per word. The shipped decoding rule (`config.json` → `decoder`) instead treats every maximal run of words that touch with no character in between as a chain and takes the label sequence with the highest total score: the sum of each word's logit for its label, plus `glued_same_type_bonus` (`1.5`) for each neighbouring pair that carries the same entity type (`B-`/`I-` prefixes ignored), minus `glued_type_switch_penalty` (`4.0`) for each neighbouring pair that carries two different entity types. Pairs involving `O` add nothing. A run of one word is a plain argmax.
 3. Build spans: a word continues the current span if it has the same entity type and either carries an `I-` label or starts exactly where the span ends. Then merge neighbouring spans of the same type that are separated by nothing or by one whitespace character.
 
-The headline numbers on this card use the rule. A loader that takes the plain argmax in step 2 gets the "per-word" column instead. Reference implementations: `decode_word_logits_to_spans` in `wsp/eval_pii.py` and `decode_from_word_logits` in `pii-redact/src/decode.rs`.
+The headline numbers on this card use the rule. A loader that takes the plain argmax in step 2 gets the "per-word" column instead. Reference implementations: `decode_word_logits_to_spans` in `pipeline/eval_pii.py` and `decode_from_word_logits` in `pii-redact/src/decode.rs`.
 
 ### Quick Download via `hf` CLI
 
 ```bash
 # Download the default 6.93M Q8 flagship (6.69 MB weights + 639 KB tokenizer)
-hf download nmilian/pii-wsp-ettin-7m --include "config.json" "model.safetensors" "tokenizer.json" --local-dir ./pii-model
+hf download nmilian/tiny-pii-redactor-7m --include "config.json" "model.safetensors" "tokenizer.json" --local-dir ./pii-model
 
 # Or download the lossless 9.06M Q8 variant (8.72 MB, best for all 55 entities)
-hf download nmilian/pii-wsp-ettin-7m --include "lossless-9m/*" --local-dir ./pii-model-9m
+hf download nmilian/tiny-pii-redactor-7m --include "lossless-9m/*" --local-dir ./pii-model-9m
 
 # Or download the ultra-compact 5.44 MB Q4/Q8 variant
-hf download nmilian/pii-wsp-ettin-7m --include "ultra-5mb/*" --local-dir ./pii-model-5mb
+hf download nmilian/tiny-pii-redactor-7m --include "ultra-5mb/*" --local-dir ./pii-model-5mb
 ```
 
 ---

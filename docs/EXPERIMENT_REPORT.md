@@ -4,7 +4,7 @@
 
 - **Goal:** Build a **≤10M-parameter** neural PII detector & redactor achieving **≥95% exact-span F1** on **35 core high-risk PII entity types** (direct identifiers, credentials, financial and medical record numbers) of [`nvidia/Nemotron-PII`](https://huggingface.co/datasets/nvidia/Nemotron-PII), deployed as a standalone native Rust CPU executable via [`huggingface/candle`](https://github.com/huggingface/candle).
 - **Constraint:** **No training**: zero gradient descent, zero backpropagation, zero fine-tuning loops. All analysis, pruning, factorization and quantization operate directly on weight tensors and gradient-free forward passes.
-- **On the name:** The project set out to do Weight-Space Programming ([Takehi et al., 2026](https://rikiyat.github.io/blog/weight-space-programming/)): to read the weights and write new ones by hand that change what the model does. Those experiments are the negative results in §4. What shipped is post-training compression (§3, §5) and a hand-written decoding rule that sits outside the network (§6). Neither is weight-space programming, and this report no longer calls it that; `wsp` survives only in directory and repository names.
+- **On the name:** The project set out to do Weight-Space Programming ([Takehi et al., 2026](https://rikiyat.github.io/blog/weight-space-programming/)): to read the weights and write new ones by hand that change what the model does. Those experiments are the negative results in §4. What shipped is post-training compression (§3, §5) and a hand-written decoding rule that sits outside the network (§6). Neither is weight-space programming, so the project was renamed from `pii-wsp` to `tiny-pii-redactor`.
 - **Data Hygiene:**
   - `nvidia/Nemotron-PII` has 100,000 `train` rows (`[0:50000]` US, `[50000:100000]` international) and 100,000 `test` rows (`[0:50000]` US, `[50000:100000]` international).
   - **Probe & frequency statistics:** strictly `train` (`train[0:15000] + train[50000:65000]` for token counts; `train[45000:47500] + train[95000:97500]` for activation/error audits and for choosing the decoding rule's two numbers).
@@ -24,7 +24,7 @@ Inspecting parameter counts directly in `.safetensors`:
   - All 7 transformer layers + head + classifier: **3,996,267 params (23.66%)**
 
 ### Three Critical Engineering Findings Caught via Direct Weight & Forward-Pass Inspection
-1. **`local_rope_theta` mismatch (`transformers 5.0` vs `4.57`):** `config.json` specifies `rope_parameters.sliding_attention.rope_theta = 160000.0`, whereas `transformers 4.57` defaults `local_rope_theta = 10000.0` (causing a **4.0-logit** silent error). Implementing a standalone ModernBERT module in Python ([wsp/modernbert.py](../wsp/modernbert.py)) and Rust ([pii-redact/src/model.rs](../pii-redact/src/model.rs)) eliminated framework version drift and achieved **`0.00e+00`** parity with HF ModernBERT.
+1. **`local_rope_theta` mismatch (`transformers 5.0` vs `4.57`):** `config.json` specifies `rope_parameters.sliding_attention.rope_theta = 160000.0`, whereas `transformers 4.57` defaults `local_rope_theta = 10000.0` (causing a **4.0-logit** silent error). Implementing a standalone ModernBERT module in Python ([pipeline/modernbert.py](../pipeline/modernbert.py)) and Rust ([pii-redact/src/model.rs](../pii-redact/src/model.rs)) eliminated framework version drift and achieved **`0.00e+00`** parity with HF ModernBERT.
 2. **CUDA SDPA padding-row NaN leak in sliding-window attention:** For padded queries >64 tokens past the last real token, every key inside the ±64 sliding window is padded (`-inf`), causing `softmax([-inf,...]) = NaN` in CUDA SDPA, which then leaked through global attention (`0.0 * NaN`) and turned predictions into class `0` (`B-account_number`). Allowing padded queries to self-attend on the diagonal (while real queries remain strictly masked from padded keys) fixed it completely.
 3. **Pre-tokenization regime (`raw` 69.8% → `word_punct` + word logit pooling 96.8%):** Inspecting missed tokens (`'Ġ+'`, `'Ġ0'`, `'Ġ407'`, `'Ġ49'`) suggested `ettin-17m` was trained with word-level pre-tokenization (`is_split_into_words=True`, without leading BPE `Ġ` space prefixes). This is an inference from the scores below; the upstream model card documents raw-text `pipeline()` usage. The table was measured during exploration and the script that produced it is not in this repository:
 
@@ -36,7 +36,7 @@ Inspecting parameter counts directly in `.safetensors`:
 | Word/punct + word mean-logit pooling | 96.09% | 95.32% | 96.87% |
 | Word/punct + word mean-logit pooling + adjacent same-label merge (gap ≤ 1) | **96.89%** | **96.48%** | **97.31%** |
 
-**One pretokenizer for both runtimes.** The first release used each language's own `\w`, and those differ: Python's `re` excludes combining marks and Rust's `regex` includes them, so a decomposed accent (`e` + U+0301) was split off its word by the harness and kept inside it by the binary. Both now use one definition spelled out in Unicode categories: a word is a letter, number or underscore followed by any run of letters, numbers, underscores or combining marks, and any other non-whitespace character is a unit on its own. On text without combining marks this is exactly `\w+|[^\w\s]`, so the benchmark tokenization is unchanged (the harness reproduces the first release's sealed scores to the last digit). [wsp/verify_rust_parity.py](../wsp/verify_rust_parity.py) runs every Unicode scalar value through both implementations: all 1,112,064 are segmented identically except 10,123 code points that Python 3.10's Unicode 13 tables do not know yet and Rust's newer tables do. The same script compares spans: the harness and the binary return identical spans on 1,000 of 1,000 `dev_unseen` documents for each of the three packages, and on five hand-written edge cases (decomposed accents, ASCII separator characters, superscripts and fractions, Devanagari) ([artifacts/rust_parity.json](../artifacts/rust_parity.json)).
+**One pretokenizer for both runtimes.** The first release used each language's own `\w`, and those differ: Python's `re` excludes combining marks and Rust's `regex` includes them, so a decomposed accent (`e` + U+0301) was split off its word by the harness and kept inside it by the binary. Both now use one definition spelled out in Unicode categories: a word is a letter, number or underscore followed by any run of letters, numbers, underscores or combining marks, and any other non-whitespace character is a unit on its own. On text without combining marks this is exactly `\w+|[^\w\s]`, so the benchmark tokenization is unchanged (the harness reproduces the first release's sealed scores to the last digit). [pipeline/verify_rust_parity.py](../pipeline/verify_rust_parity.py) runs every Unicode scalar value through both implementations: all 1,112,064 are segmented identically except 10,123 code points that Python 3.10's Unicode 13 tables do not know yet and Rust's newer tables do. The same script compares spans: the harness and the binary return identical spans on 1,000 of 1,000 `dev_unseen` documents for each of the three packages, and on five hand-written edge cases (decomposed accents, ASCII separator characters, superscripts and fractions, Devanagari) ([artifacts/rust_parity.json](../artifacts/rust_parity.json)).
 
 ---
 
@@ -45,7 +45,7 @@ Inspecting parameter counts directly in `.safetensors`:
 ### Stage 1: Exact Mathematically Reachable Vocabulary Pruning (`16.89M → 9.06M`)
 Under `\w+|[^\w\s]` pre-tokenization, every BPE input unit is either purely `\w+` or a single non-whitespace punctuation character. Therefore:
 - All **28,831** `Ġ`-prefixed tokens, whitespace/newline tokens, multi-punctuation merges, and unused padding slots are **mathematically unreachable**.
-- Computing the exact reachable token closure and filtering the BPE merge DAG ([wsp/compress_analyze.py](../wsp/compress_analyze.py)) compacts the vocabulary from **50,368 → 19,764** tokens (`50,009 → 19,405` merges) and `tokenizer.json` from **3.5 MB → 639 KB**.
+- Computing the exact reachable token closure and filtering the BPE merge DAG ([pipeline/compress_analyze.py](../pipeline/compress_analyze.py)) compacts the vocabulary from **50,368 → 19,764** tokens (`50,009 → 19,405` merges) and `tokenizer.json` from **3.5 MB → 639 KB**.
 - Verification: `compress_analyze.py` asserts identical tokenization on 2,000 `train` docs and a `0.00e+00` logit difference on a sample document. On the 20,000 sealed docs the pruned BF16 model reproduces the reference's counts exactly (TP 90,865 / FP 3,625 / FN 2,969).
 - Total parameters drop from **16,890,731 → 9,056,107 (-46.4%)** with **no measured accuracy loss**.
 
@@ -72,27 +72,27 @@ Comparing global importance-weighted SVD (`E ≈ U_r @ V_r`) against **Hybrid Ex
 
 **Key takeaway:** At ~6.5M params, Hybrid Exact-Top-K + Tail-SVD beats global weighted SVD by **+28.36 F1 points** (`96.03%` vs `67.67%`), because the frequent-token embedding manifold has high intrinsic rank, whereas rare tail tokens tolerate rank-32 compression cleanly. Reordering `tokenizer.json` IDs directly so `0..K-1` are exact and `K..V-1` are tail eliminates any runtime lookup-remap table.
 
-The `K=10240` and `K=12288` rows come from the console output of [wsp/export_wsp_models.py](../wsp/export_wsp_models.py); only the other rows are saved in [artifacts/compression_pareto.json](../artifacts/compression_pareto.json).
+The `K=10240` and `K=12288` rows come from the console output of [pipeline/export_models.py](../pipeline/export_models.py); only the other rows are saved in [artifacts/compression_pareto.json](../artifacts/compression_pareto.json).
 
-*(We also tested Layer-0 input-metric iterative Frobenius selection and LayerNorm-space tail SVD in [wsp/wsp_optimize.py](../wsp/wsp_optimize.py) and [wsp/export_wsp_models.py](../wsp/export_wsp_models.py); both trailed simple frequency+PII-weighted RawSVD by ~0.10–0.15% F1 because Frobenius-residual sorting promoted rare high-norm junk tokens into exact slots.)*
+*(We also tested Layer-0 input-metric iterative Frobenius selection and LayerNorm-space tail SVD in [pipeline/weight_edit_experiments.py](../pipeline/weight_edit_experiments.py) and [pipeline/export_models.py](../pipeline/export_models.py); both trailed simple frequency+PII-weighted RawSVD by ~0.10–0.15% F1 because Frobenius-residual sorting promoted rare high-norm junk tokens into exact slots.)*
 
 ---
 
 ## 4. Mechanistic Weight Audit & Honest Negative Results
 
-In [wsp/audit_weights.py](../wsp/audit_weights.py) and [wsp/wsp_optimize.py](../wsp/wsp_optimize.py) we audited the internal weights on 5,000 `train` probe docs:
+In [pipeline/audit_weights.py](../pipeline/audit_weights.py) and [pipeline/weight_edit_experiments.py](../pipeline/weight_edit_experiments.py) we audited the internal weights on 5,000 `train` probe docs:
 1. **Backbone MLP Neuron Activity (`7 × 384 = 2,688` GeGLU neurons):** Measuring `RMS(post_geglu_act) * ||Wo[:, j]||_2` showed **`0 / 2,688` dead neurons** (all neurons had >5% of layer-median residual contribution). Because the 7-layer backbone is already tiny (`4.00M` params total), it is densely packed with no free structured-pruning slack.
 2. **Classifier Geometry & Surgical Direction Editing (Negative Result):**
    - `classifier.weight [107, 256]` rows have uniform norms (`0.81–0.95`), near-zero biases (`-0.015..+0.015`), and low cross-class cosine similarity (`max = +0.22`).
    - Keeping the 40 non-core label rows (`date`, `company_name`, `city`, `url`, etc.) as negative competitor classes (mapped to `O` at decode time, costing only 10k params) prevents non-core entities from leaking into Core PII predictions.
    - Applying zero-gradient contrastive direction nudges `W[c] += α * norm(mean(h_FN_c) - mean(h_FP_c))` and bias shifts across Core PII rows (`0.14%–0.22%` of weights) **slightly reduced** `dev_unseen` F1 (`96.78% → 96.55%` at `α=0.04`). Inspecting concrete `train` "false positives" explained why: many flagged `ssn` and `last_name` FPs were actually **valid unlabeled PII entities** in the synthetic dataset (e.g., `"with the ssn 533-71-8932"`), so pushing away from them harmed recall on true PII. This closely parallels the Gemma 3 270M negative result in Takehi et al. (2026) — when no single broken circuit exists, blanket weight nudges do not beat a well-converged classifier.
-3. **Classifier Bias Edit as a Control (Negative Result):** The smallest possible weight edit is one number: the `O` entry of `classifier.bias`, which moves every word toward or away from "not PII" at once. [wsp/decoder_rule.py](../wsp/decoder_rule.py) shifts it by −1.0 to +0.5 on the flagship package under per-word decoding. On the `train` probe F1 stays between `96.24%` and `96.42%` (unshifted `96.39%`). The best shift, +0.5, is then scored on `dev_unseen`: `96.46% → 96.41%`, with character recall falling from `98.81%` to `98.69%`. A bias shift only trades precision against recall, and the classifier is already close to the best trade. It cannot repair a word that disagrees with the words it is glued to, which is what the decoding rule in §6 does from outside the network.
+3. **Classifier Bias Edit as a Control (Negative Result):** The smallest possible weight edit is one number: the `O` entry of `classifier.bias`, which moves every word toward or away from "not PII" at once. [pipeline/decoder_rule.py](../pipeline/decoder_rule.py) shifts it by −1.0 to +0.5 on the flagship package under per-word decoding. On the `train` probe F1 stays between `96.24%` and `96.42%` (unshifted `96.39%`). The best shift, +0.5, is then scored on `dev_unseen`: `96.46% → 96.41%`, with character recall falling from `98.81%` to `98.69%`. A bias shift only trades precision against recall, and the classifier is already close to the best trade. It cannot repair a word that disagrees with the words it is glued to, which is what the decoding rule in §6 does from outside the network.
 
 ---
 
 ## 5. Quantization Study (`BF16 → Q8 → Q4/Q8 → Q4`)
 
-To minimize disk footprint for distribution and edge deployment, we tested three single-file `.safetensors` symmetric quantization formats ([wsp/quantize_wsp.py](../wsp/quantize_wsp.py)) natively decoded by our Rust `candle` binary:
+To minimize disk footprint for distribution and edge deployment, we tested three single-file `.safetensors` symmetric quantization formats ([pipeline/quantize.py](../pipeline/quantize.py)) natively decoded by our Rust `candle` binary:
 - **`q8`:** Per-row symmetric INT8 stored as `U8` (`+128` offset, universal across `candle-core` DTypes) + `F16` per-row scale (`1D` norms/biases kept in `F32`).
 - **`q4_emb_q8_body`:** Group-32 packed 4-bit (`U8` two nibbles `+8` offset + `F16` scale) on embedding matrices (`emb_exact`/`tok_embeddings`, `emb_u`), `q8` on the 4.00M backbone & head.
 - **`q4_all`:** Group-32 packed 4-bit across all 2D matrices.
@@ -130,11 +130,11 @@ These are storage formats only. The Rust loader expands every quantized tensor t
 | both carry an entity type, and the types differ | `−4.0` |
 | either one is `O` | `0` |
 
-The best sequence is found exactly with the Viterbi recursion over the run. A word with whitespace on both sides is a run of one and keeps its argmax, so nothing changes outside glued strings. The two numbers live in each package's `config.json` under `decoder`; a package without that key decodes word by word as before. Implementations: `decode_word_logits_to_spans` in [wsp/eval_pii.py](../wsp/eval_pii.py) and `decode_from_word_logits` in [pii-redact/src/decode.rs](../pii-redact/src/decode.rs).
+The best sequence is found exactly with the Viterbi recursion over the run. A word with whitespace on both sides is a run of one and keeps its argmax, so nothing changes outside glued strings. The two numbers live in each package's `config.json` under `decoder`; a package without that key decodes word by word as before. Implementations: `decode_word_logits_to_spans` in [pipeline/eval_pii.py](../pipeline/eval_pii.py) and `decode_from_word_logits` in [pii-redact/src/decode.rs](../pii-redact/src/decode.rs).
 
 **This is not a weight edit.** The rule sits outside the network and reads its logits. It could have been stored as a `107 × 107` tensor inside `model.safetensors` and counted as "written weights", but it is two numbers and a rule about whitespace, and it is described as that.
 
-**Choosing the two numbers (`train` probe).** [wsp/decoder_rule.py](../wsp/decoder_rule.py) scores a 7 × 5 grid on the 5,000-document `train` probe with the flagship package. Exact-span micro F1, against `96.39%` for per-word decoding:
+**Choosing the two numbers (`train` probe).** [pipeline/decoder_rule.py](../pipeline/decoder_rule.py) scores a 7 × 5 grid on the 5,000-document `train` probe with the flagship package. Exact-span micro F1, against `96.39%` for per-word decoding:
 
 | Same-type bonus ↓ / type-switch penalty → | 0 | 1 | 2 | 4 | 8 |
 |---|---:|---:|---:|---:|---:|
@@ -204,7 +204,7 @@ The model reads at most 1,024 tokens at a time. The harness truncates there; the
 1. The shipped `tokenizer.json` files still carried upstream's 1,024-token truncation, so the binary's chunking code never ran: everything past the first 1,024 tokens was returned unredacted, silently. The files now set no truncation and the binary disables it on load whatever the file says.
 2. The first chunk planner stepped by a fixed stride and skipped the 16 words that follow a word longer than the window. The planner above replaces it. [pii-redact/tests/long_document.rs](../pii-redact/tests/long_document.rs) holds a regression test for each leak, and the planner's unit tests check the tiling property on arbitrary token counts.
 
-**What chunking costs.** [wsp/eval_long_docs.py](../wsp/eval_long_docs.py) runs the binary with the flagship package on two sets of long inputs from the sealed rows ([artifacts/long_doc_eval.json](../artifacts/long_doc_eval.json)). The 16-word margin and the planner were developed on `dev_unseen`, where margins of 16 to 200 words scored within 0.14 F1 of each other (measured with a throwaway build that took the margin from an environment variable; not scripted in this repository).
+**What chunking costs.** [pipeline/eval_long_docs.py](../pipeline/eval_long_docs.py) runs the binary with the flagship package on two sets of long inputs from the sealed rows ([artifacts/long_doc_eval.json](../artifacts/long_doc_eval.json)). The 16-word margin and the planner were developed on `dev_unseen`, where margins of 16 to 200 words scored within 0.14 F1 of each other (measured with a throwaway build that took the margin from an environment variable; not scripted in this repository).
 
 | Input Set | How It Was Run | Exact-Span F1 | Precision | Recall | Char Recall | TP / FP / FN |
 |---|---|---:|---:|---:|---:|---:|
@@ -225,7 +225,7 @@ The model reads at most 1,024 tokens at a time. The harness truncates there; the
 
 ## 9. Full 55-Entity Head-to-Head on 20,000 Sealed Test Docs
 
-Evaluating all **55 Nemotron-PII entity types** (`170,703` total gold spans, [wsp/eval_all55_20k.py](../wsp/eval_all55_20k.py), [artifacts/final_all55_20k_results.json](../artifacts/final_all55_20k_results.json)). Each package is compared with the reference under the same decoder.
+Evaluating all **55 Nemotron-PII entity types** (`170,703` total gold spans, [pipeline/eval_all55_20k.py](../pipeline/eval_all55_20k.py), [artifacts/final_all55_20k_results.json](../artifacts/final_all55_20k_results.json)). Each package is compared with the reference under the same decoder.
 
 | Model | Params | Weights | F1, Per-Word | Delta (Per-Word) | F1, Decoding Rule | Delta (Rule) | Precision | Recall | Macro (All 55) | Macro (Core 35) | Macro (Non-Core 20) | Char Redact F1 |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -257,4 +257,4 @@ Precision, recall, macro and char columns are with the decoding rule. The per-wo
 | **Weight-space programming** | **Not achieved** | No hand-written change to the network's weights improved it; the name was dropped |
 | **Net accuracy above `ettin-17m`** | **Not claimed** | Under the same decoder every compressed package is at or below the reference; detection ability comes from `ettin-17m`'s pretrained + fine-tuned `4.00M` backbone |
 
-Published on Hugging Face Hub at [`nmilian/pii-wsp-ettin-7m`](https://huggingface.co/nmilian/pii-wsp-ettin-7m).
+Published on Hugging Face Hub at [`nmilian/tiny-pii-redactor-7m`](https://huggingface.co/nmilian/tiny-pii-redactor-7m).

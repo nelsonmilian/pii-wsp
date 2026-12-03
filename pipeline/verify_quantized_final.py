@@ -11,11 +11,11 @@ import torch
 from safetensors.torch import load_file
 from tokenizers import Tokenizer
 
-from wsp.eval_pii import evaluate_model, load_nemotron_rows, pretokenize_word_punct, print_summary
-from wsp.final_eval_and_bench import eval_rust_binary_on_subset
-from wsp.modernbert import ModernBertPiiConfig, ModernBertPiiModel
-from wsp.quantize_wsp import dequantize_group_int4, dequantize_row_int8
-from wsp.schema import CORE_PII_SET
+from pipeline.eval_pii import evaluate_model, load_nemotron_rows, pretokenize_word_punct, print_summary
+from pipeline.final_eval_and_bench import eval_rust_binary_on_subset
+from pipeline.modernbert import ModernBertPiiConfig, ModernBertPiiModel
+from pipeline.quantize import dequantize_group_int4, dequantize_row_int8
+from pipeline.schema import CORE_PII_SET
 
 
 SEALED_KEYS = (

@@ -17,12 +17,12 @@ import torch
 from safetensors.torch import load_file
 from tokenizers import Tokenizer
 
-from wsp.eval_pii import DECODER_RULE, evaluate_model, load_nemotron_rows, print_summary
-from wsp.modernbert import ModernBertPiiConfig, ModernBertPiiModel
-from wsp.schema import CORE_PII_SET
+from pipeline.eval_pii import DECODER_RULE, evaluate_model, load_nemotron_rows, print_summary
+from pipeline.modernbert import ModernBertPiiConfig, ModernBertPiiModel
+from pipeline.schema import CORE_PII_SET
 
 
-def load_wsp_for_eval(mdir: Path) -> Tuple[ModernBertPiiModel, Tokenizer]:
+def load_package_for_eval(mdir: Path) -> Tuple[ModernBertPiiModel, Tokenizer]:
     cfg = ModernBertPiiConfig.from_hf_config(mdir / "config.json")
     model = ModernBertPiiModel(cfg)
     sd = load_file(str(mdir / "model.safetensors"))
@@ -155,7 +155,7 @@ if __name__ == "__main__":
         ("lossless_9.06M_bf16", "Lossless BF16 (9.06M)", root / "dist/model-lossless-9m-bf16"),
         ("flagship_6.93M_bf16", "Flagship Hybrid BF16 (6.93M)", root / "dist/model-bf16"),
     ]:
-        m, tok = load_wsp_for_eval(mdir)
+        m, tok = load_package_for_eval(mdir)
         r = evaluate_model(m, tok, final_texts, final_gold, allowed_entities=CORE_PII_SET)
         print_summary(f"SEALED FINAL TEST — {title}, decoding rule", r, show_worst=10)
         results[key] = r

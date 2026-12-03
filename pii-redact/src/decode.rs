@@ -57,7 +57,7 @@ pub fn default_core_pii_set() -> HashSet<String> {
     CORE_PII_ENTITIES.iter().map(|s| s.to_string()).collect()
 }
 
-/// Pretokenizer shared with `wsp/eval_pii.py` (`WORD_PUNCT_RE`).
+/// Pretokenizer shared with `pipeline/eval_pii.py` (`WORD_PUNCT_RE`).
 ///
 /// It is spelled out in Unicode general categories instead of `\w` / `\s`, because those
 /// shorthands mean different things in Rust's `regex` and Python's `re`:
@@ -138,7 +138,7 @@ fn softmax_prob(logits: &[f32], idx: usize) -> f32 {
 /// rarely stops part-way through one, so staying in an entity type earns
 /// `glued_same_type_bonus` and switching type costs `glued_type_switch_penalty`. Moving to or
 /// from `O` scores 0, and so does every transition across whitespace.
-/// Mirrors `glued_transition_scores` in `wsp/eval_pii.py`.
+/// Mirrors `glued_transition_scores` in `pipeline/eval_pii.py`.
 fn glued_transitions(labels: &[String], cfg: &DecoderConfig) -> Option<Vec<f32>> {
     if cfg.glued_same_type_bonus == 0.0 && cfg.glued_type_switch_penalty == 0.0 {
         return None;

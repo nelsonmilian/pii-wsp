@@ -2,14 +2,14 @@
 set -euo pipefail
 
 # Publishes all three quantized packages + Model Card + Experiment Report
-# to Hugging Face Hub under nmilian/pii-wsp-ettin-7m.
+# to Hugging Face Hub under nmilian/tiny-pii-redactor-7m.
 #
 # Prerequisites:
 #   hf auth login   (using a Hugging Face token with Write permissions)
 #   # If HF_TOKEN env var is set to a read-only token, unset it first:
 #   # unset HF_TOKEN && ./scripts/publish_hf.sh
 
-REPO_ID="${1:-nmilian/pii-wsp-ettin-7m}"
+REPO_ID="${1:-nmilian/tiny-pii-redactor-7m}"
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 STAGE="$(mktemp -d)"
 trap 'rm -rf "$STAGE"' EXIT
@@ -31,6 +31,6 @@ hf repos create "$REPO_ID" --type model --public --exist-ok
 
 echo "Uploading model package to https://huggingface.co/$REPO_ID ..."
 hf upload "$REPO_ID" "$STAGE" --type model \
-  --commit-message "Upload pii-wsp-ettin-7m (6.93M Q8 flagship, 9.06M lossless Q8, 5.44MB Q4/Q8) + model card & experiment report"
+  --commit-message "Upload tiny-pii-redactor-7m (6.93M Q8 flagship, 9.06M lossless Q8, 5.44MB Q4/Q8) + model card & experiment report"
 
 echo "Done! Live at: https://huggingface.co/$REPO_ID"

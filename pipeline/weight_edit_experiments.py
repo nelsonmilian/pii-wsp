@@ -32,19 +32,19 @@ import torch
 import torch.nn.functional as F
 from tokenizers import Tokenizer
 
-from wsp.compress_analyze import (
+from pipeline.compress_analyze import (
     build_pruned_model,
     compute_reachable_vocab_and_prune_tokenizer,
 )
-from wsp.eval_pii import (
+from pipeline.eval_pii import (
     decode_word_logits_to_spans,
     evaluate_model,
     load_nemotron_rows,
     pretokenize_word_punct,
     print_summary,
 )
-from wsp.modernbert import ModernBertPiiModel
-from wsp.schema import CORE_PII_SET
+from pipeline.modernbert import ModernBertPiiModel
+from pipeline.schema import CORE_PII_SET
 
 
 def compute_layer0_input_metric(model: ModernBertPiiModel) -> torch.Tensor:

@@ -1,5 +1,5 @@
 {
-  "model_type": "modernbert_pii_wsp",
+  "model_type": "modernbert_pii",
   "vocab_size": 19764,
   "hidden_size": 256,
   "num_hidden_layers": 7,

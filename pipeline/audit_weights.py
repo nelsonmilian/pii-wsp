@@ -20,18 +20,18 @@ import torch
 import torch.nn.functional as F
 from tokenizers import Tokenizer
 
-from wsp.compress_analyze import (
+from pipeline.compress_analyze import (
     build_pruned_model,
     compute_reachable_vocab_and_prune_tokenizer,
     factorize_embeddings_hybrid_exact,
 )
-from wsp.eval_pii import (
+from pipeline.eval_pii import (
     decode_word_logits_to_spans,
     load_nemotron_rows,
     pretokenize_word_punct,
 )
-from wsp.modernbert import ModernBertPiiModel
-from wsp.schema import CORE_PII_SET
+from pipeline.modernbert import ModernBertPiiModel
+from pipeline.schema import CORE_PII_SET
 
 
 @torch.no_grad()

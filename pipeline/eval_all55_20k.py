@@ -8,10 +8,10 @@ from pathlib import Path
 import torch
 from tokenizers import Tokenizer
 
-from wsp.eval_pii import DECODER_RULE, evaluate_model, load_nemotron_rows, print_summary
-from wsp.modernbert import ModernBertPiiModel
-from wsp.schema import CORE_PII_SET, NON_CORE_ENTITIES
-from wsp.verify_quantized_final import load_quantized_in_python
+from pipeline.eval_pii import DECODER_RULE, evaluate_model, load_nemotron_rows, print_summary
+from pipeline.modernbert import ModernBertPiiModel
+from pipeline.schema import CORE_PII_SET, NON_CORE_ENTITIES
+from pipeline.verify_quantized_final import load_quantized_in_python
 
 
 if __name__ == "__main__":

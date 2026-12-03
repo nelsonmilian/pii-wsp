@@ -1,4 +1,4 @@
-"""Build the two BF16 packages that `wsp/quantize_wsp.py` turns into the shipped models.
+"""Build the two BF16 packages that `pipeline/quantize.py` turns into the shipped models.
 
 1. Compares raw-space and LayerNorm-space weighted tail SVD for the hybrid embedding
    (exact rows for the top-K tokens, rank-R factors for the rest) at 6.47M, 6.93M, 7.09M
@@ -8,7 +8,7 @@
    BF16 safetensors, `config.json` carrying the hand-written decoding rule, and a
    `tokenizer.json` without truncation.
 
-No gradient steps. Needs `artifacts/probe_tok_stats.pt` from `wsp/compress_analyze.py`.
+No gradient steps. Needs `artifacts/probe_tok_stats.pt` from `pipeline/compress_analyze.py`.
 """
 
 from __future__ import annotations
@@ -21,19 +21,19 @@ from typing import Dict, List, Tuple
 import torch
 from tokenizers import Tokenizer
 
-from wsp.compress_analyze import (
+from pipeline.compress_analyze import (
     build_pruned_model,
     compute_reachable_vocab_and_prune_tokenizer,
 )
-from wsp.eval_pii import (
+from pipeline.eval_pii import (
     DECODER_RULE,
     evaluate_model,
     load_nemotron_rows,
     pretokenize_word_punct,
     print_summary,
 )
-from wsp.modernbert import ModernBertPiiModel
-from wsp.schema import CORE_PII_SET
+from pipeline.modernbert import ModernBertPiiModel
+from pipeline.schema import CORE_PII_SET
 
 
 def build_zero_remap_hybrid(
@@ -138,7 +138,7 @@ def build_zero_remap_hybrid(
     return m, reordered_tj
 
 
-def save_clean_wsp_package(
+def save_clean_package(
     model: ModernBertPiiModel,
     tok_json: dict,
     out_dir: Path,
@@ -217,9 +217,9 @@ if __name__ == "__main__":
 
     # Flagship 6.93M (~13.2 MB as BF16)
     f1_7m, mode_7m, m_7m, tj_7m, res_7m = best_7m
-    p_7m = save_clean_wsp_package(m_7m, tj_7m, root / "dist/model-bf16", dtype=torch.bfloat16)
+    p_7m = save_clean_package(m_7m, tj_7m, root / "dist/model-bf16", dtype=torch.bfloat16)
     print(f"\nExported flagship 6.93M model ({mode_7m}, {p_7m:,d} saved params, dev_unseen F1={100*f1_7m:.2f}%) -> dist/model-bf16")
 
     # Lossless 9.06M (~17.3 MB as BF16)
-    p_9m = save_clean_wsp_package(pruned, pruned_tj, root / "dist/model-lossless-9m-bf16", dtype=torch.bfloat16)
+    p_9m = save_clean_package(pruned, pruned_tj, root / "dist/model-lossless-9m-bf16", dtype=torch.bfloat16)
     print(f"Exported lossless 9.06M model ({p_9m:,d} saved params) -> dist/model-lossless-9m-bf16")

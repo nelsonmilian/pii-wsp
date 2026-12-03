@@ -8,7 +8,7 @@ Implements clean, candle-friendly symmetric quantization stored directly inside 
 - `q4_emb_q8_body`: Embeddings (`emb_exact`/`tok_embeddings`, `emb_u`) in `q4_g32`,
   4.00M transformer backbone & head in `q8`.
 
-Reads the BF16 packages written by `wsp/export_wsp_models.py`, sweeps every scheme on
+Reads the BF16 packages written by `pipeline/export_models.py`, sweeps every scheme on
 `dev_unseen` (5k unseen docs) into `artifacts/quant_*`, then writes the three shipped
 packages into `dist/`.
 """
@@ -24,9 +24,9 @@ import torch
 from safetensors.torch import load_file, save_file
 from tokenizers import Tokenizer
 
-from wsp.eval_pii import evaluate_model, load_nemotron_rows, print_summary
-from wsp.modernbert import ModernBertPiiConfig, ModernBertPiiModel
-from wsp.schema import CORE_PII_SET
+from pipeline.eval_pii import evaluate_model, load_nemotron_rows, print_summary
+from pipeline.modernbert import ModernBertPiiConfig, ModernBertPiiModel
+from pipeline.schema import CORE_PII_SET
 
 
 def quantize_row_int8(w: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor]:

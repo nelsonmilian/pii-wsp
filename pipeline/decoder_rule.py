@@ -1,6 +1,6 @@
 """Choose the two numbers of the hand-written decoding rule and check that they generalise.
 
-The rule (`glued_transition_scores` in `wsp/eval_pii.py`) labels a whitespace-free run of words
+The rule (`glued_transition_scores` in `pipeline/eval_pii.py`) labels a whitespace-free run of words
 together: staying in one entity type across a boundary with no character in between earns a
 bonus, switching entity type there costs a penalty. Nothing is trained; the two numbers are
 picked from a small grid.
@@ -15,8 +15,8 @@ picked from a small grid.
    weights, a shift of the classifier's `O` bias (the precision/recall knob). It does not
    help, which is why the rule lives in the decoder and not in the network.
 
-The sealed test rows are not read. `DECODER_RULE` in `wsp/eval_pii.py` must equal the pair
-selected here; `wsp/export_wsp_models.py` writes it into each package's `config.json`.
+The sealed test rows are not read. `DECODER_RULE` in `pipeline/eval_pii.py` must equal the pair
+selected here; `pipeline/export_models.py` writes it into each package's `config.json`.
 """
 
 from __future__ import annotations
@@ -27,7 +27,7 @@ from pathlib import Path
 import torch
 from tokenizers import Tokenizer
 
-from wsp.eval_pii import (
+from pipeline.eval_pii import (
     DECODER_RULE,
     decode_word_logits_to_spans,
     evaluate_model,
@@ -37,9 +37,9 @@ from wsp.eval_pii import (
     predict_spans,
     score_spans,
 )
-from wsp.modernbert import ModernBertPiiModel
-from wsp.schema import CORE_PII_SET
-from wsp.verify_quantized_final import load_quantized_in_python
+from pipeline.modernbert import ModernBertPiiModel
+from pipeline.schema import CORE_PII_SET
+from pipeline.verify_quantized_final import load_quantized_in_python
 
 BONUSES = (0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0)
 PENALTIES = (0.0, 1.0, 2.0, 4.0, 8.0)
@@ -112,7 +112,7 @@ if __name__ == "__main__":
         print(line(r))
     chosen = ranked[0]["decoder"]
     print(f"\n  selected: {chosen}")
-    assert chosen == DECODER_RULE, f"DECODER_RULE in wsp/eval_pii.py is {DECODER_RULE}, the probe selects {chosen}"
+    assert chosen == DECODER_RULE, f"DECODER_RULE in pipeline/eval_pii.py is {DECODER_RULE}, the probe selects {chosen}"
 
     print("\n=== 2. CONFIRMATION ON THE UNSEEN DEV SLICE (5,000 docs, float32) ===")
     dev_texts, dev_gold = load_nemotron_rows(test_pq, [(0, 2500), (50000, 52500)], allowed_entities=CORE_PII_SET)

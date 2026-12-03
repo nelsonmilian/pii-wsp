@@ -7,7 +7,7 @@
    can fall either way), and must return the same spans on a few inputs chosen to hit the
    places the two languages used to differ (decomposed accents, C0 separators, superscripts).
 
-`wsp/verify_quantized_final.py` covers the remaining piece, logit parity.
+`pipeline/verify_quantized_final.py` covers the remaining piece, logit parity.
 """
 
 from __future__ import annotations
@@ -22,9 +22,9 @@ from typing import List, Tuple
 
 import torch
 
-from wsp.eval_pii import WORD_PUNCT_RE, load_nemotron_rows, predict_spans, pretokenize_word_punct
-from wsp.schema import CORE_PII_SET
-from wsp.verify_quantized_final import load_quantized_in_python
+from pipeline.eval_pii import WORD_PUNCT_RE, load_nemotron_rows, predict_spans, pretokenize_word_punct
+from pipeline.schema import CORE_PII_SET
+from pipeline.verify_quantized_final import load_quantized_in_python
 
 RECORD = "a{c}a .{c}a\n"  # 8 characters per code point
 RECORD_LEN = 8

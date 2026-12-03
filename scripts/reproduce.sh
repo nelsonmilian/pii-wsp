@@ -25,37 +25,37 @@ step "Build pii-redact"
 cp pii-redact/target/release/pii-redact dist/pii-redact
 
 step "Reference baseline on the dev slice -> artifacts/baseline_dev_unseen.json"
-"$PY" wsp/eval_pii.py
+"$PY" pipeline/eval_pii.py
 
 step "Vocabulary pruning, token statistics, embedding Pareto sweep -> artifacts/"
-"$PY" wsp/compress_analyze.py
+"$PY" pipeline/compress_analyze.py
 
 step "Classifier and MLP audit (analysis only)"
-"$PY" wsp/audit_weights.py
+"$PY" pipeline/audit_weights.py
 
 step "BF16 packages -> dist/model-bf16, dist/model-lossless-9m-bf16"
-"$PY" wsp/export_wsp_models.py
+"$PY" pipeline/export_models.py
 
 step "Quantization sweep, then the shipped packages -> dist/model, dist/model-lossless-9m, dist/model-ultra-5mb"
-"$PY" wsp/quantize_wsp.py
+"$PY" pipeline/quantize.py
 
 step "Decoding rule: selection on the train probe, confirmation on dev -> artifacts/decoder_rule.json"
-"$PY" wsp/decoder_rule.py
+"$PY" pipeline/decoder_rule.py
 
 step "Python vs Rust: pretokenizer and spans -> artifacts/rust_parity.json"
-"$PY" wsp/verify_rust_parity.py
+"$PY" pipeline/verify_rust_parity.py
 
 step "Sealed 20k, shipped packages, plus Rust 1k benchmark -> artifacts/final_quantized_sealed_results.json"
-"$PY" wsp/verify_quantized_final.py
+"$PY" pipeline/verify_quantized_final.py
 
 step "Sealed 20k, reference and BF16 packages -> artifacts/final_sealed_test_results.json"
-"$PY" wsp/final_eval_and_bench.py
+"$PY" pipeline/final_eval_and_bench.py
 
 step "Sealed 20k, all 55 entity types -> artifacts/final_all55_20k_results.json"
-"$PY" wsp/eval_all55_20k.py
+"$PY" pipeline/eval_all55_20k.py
 
 step "Long inputs: chunked vs single window -> artifacts/long_doc_eval.json"
-"$PY" wsp/eval_long_docs.py
+"$PY" pipeline/eval_long_docs.py
 
 step "Rust tests"
 (cd pii-redact && RUSTFLAGS="-C target-cpu=native" cargo test --release)
